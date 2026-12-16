@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Образец локальных настроек Android. Введите ключ в интерфейсе телевизора. -->
+<!-- Example of local Android settings. Enter the key through the TV app. -->
 <map>
     <string name="key"></string>
 </map>
