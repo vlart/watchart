@@ -1,71 +1,55 @@
-# Watchart 1.5 для Android TV
+# Watchart 1.5 for Android TV
 
-![Баннер Watchart](app/src/main/res/drawable-xhdpi/banner.png)
+![Watchart banner](app/src/main/res/drawable-xhdpi/banner.png)
 
-Домашнее приложение на Kotlin и Jetpack Compose for TV. Требуется Android TV / Google TV с Android 6.0 или новее и системным WebView. [Главный экран версии 1.0 на эмуляторе](docs/home.png).
+A personal home app built with Kotlin and Jetpack Compose for TV. It requires Android TV or Google TV running Android 6.0 or later, with a system WebView. [Version 1.0 home screen on an emulator](docs/home.png).
 
-После нажатия «Смотреть» появляется экран Watchart с названием фильма или сериала. Встроенный браузер загружает страницу в фоне. Watchart отправляет плееру клавишу F и при необходимости повторяет команду один раз. Когда плеер переходит в полноэкранный режим, заставка плавно исчезает. Трейлеры открываются в обычном режиме.
+After you select Watch, Watchart shows a loading screen with the movie or series title while its built-in browser loads the page. It sends the F key to the player to request full screen and retries once if needed. The loading screen fades out when the player enters full screen. Trailers open in the regular browser view.
 
-Если сайт не ответит или за 15 секунд плеер не откроется на весь экран, выберите «Повторить», «Показать страницу» или «Назад». При ручном переходе можно воспользоваться кнопкой «На весь экран», значком разворота самого плеера или внешним браузером. Watchart не меняет содержимое сайта.
+If the page does not respond or the player has not entered full screen after 15 seconds, choose Retry, Show page, or Back. In the manual browser view, you can use the Full screen button, the player's own full-screen control, or an external browser. Watchart does not modify the site's content.
 
-В версии 1.1 обновлены [иконка](docs/watchart-icon.png), [ТВ-баннер](docs/watchart-banner.png) и знак в шапке. Если уже установлена сборка Watchart 1.0 из этого проекта, откройте новый APK и выберите «Обновить». Удалять старую версию не нужно. Для генерации только логотипа и баннера выполните `java art/Artwork.java brand` из корня проекта.
+Version 1.1 updated the [icon](docs/watchart-icon.png), [TV banner](docs/watchart-banner.png), and header logo. If you already have Watchart 1.0 from this project, install the new APK as an update. You do not need to uninstall the existing app. To regenerate only the logo and banner, run `java art/Artwork.java brand` from the project root.
 
-## Локальная конфигурация
+## Local configuration
 
-Для сборки из исходников скопируйте [шаблон](.env.example) в `.env` в корне проекта, если этого файла ещё нет. Впишите свои адреса до сборки. Формат — UTF-8, по одной строке `ИМЯ=значение`, без кавычек и пробелов вокруг знака равенства. Переменные окружения имеют приоритет над `.env`. Остальные значения Gradle берёт из `.env.example`.
+To build from source, copy the [configuration template](.env.example) to `.env` in the project root if the file does not already exist. Fill in your own addresses before building. Use UTF-8 and one `NAME=value` entry per line, without quotes or spaces around the equals sign. Environment variables take precedence over `.env`. Gradle uses `.env.example` for any remaining values.
 
 ```sh
 test -e .env || cp .env.example .env
 ```
 
-| Параметр | Назначение |
+| Variable | Purpose |
 | --- | --- |
-| `WATCHART_SEARCH_URL` | HTTPS-шаблон запроса поиска с одной подстановкой `{query}`. Приложение кодирует текст запроса в UTF-8. |
-| `WATCHART_DETAILS_URL` | HTTPS-шаблон запроса карточки с `{id}`. |
-| `WATCHART_FILM_URL`, `WATCHART_SERIES_URL` | Отдельные HTTPS-шаблоны страниц просмотра с `{id}`. |
-| `WATCHART_CATALOG_SITE`, `WATCHART_KEY_BOT` | Необязательные адрес сайта каталога и имя бота с символом @ для экрана настроек. |
-| `WATCHART_TV`, `WATCHART_APK_SHA256` | Только для локальной [утилиты передачи ключа](tools/tv-key/README.md). |
+| `WATCHART_SEARCH_URL` | HTTPS search URL template with one `{query}` placeholder. The app encodes the query as UTF-8. |
+| `WATCHART_DETAILS_URL` | HTTPS title details URL template with an `{id}` placeholder. |
+| `WATCHART_FILM_URL`, `WATCHART_SERIES_URL` | Separate HTTPS viewing page templates with an `{id}` placeholder. |
+| `WATCHART_CATALOG_SITE`, `WATCHART_KEY_BOT` | Optional catalog website address and bot name, including `@`, for the settings screen. |
+| `WATCHART_TV`, `WATCHART_APK_SHA256` | Used only by the local [key transfer utility](tools/tv-key/README.md). |
 
-Без `.env` сборка и локальные тесты работают с зарезервированными доменами `.invalid`. Для настоящего поиска и просмотра замените все четыре шаблона. Используйте только доверенные адреса каталога, поскольку приложение отправляет им ключ. Вставляйте подстановки в путь или строку запроса. После изменения параметров Android пересоберите APK.
+Without `.env`, the app and local tests build using reserved `.invalid` domains. Replace all four URL templates for actual search and viewing. Use only catalog addresses you trust, since the app sends your API key to those addresses. Put placeholders in the URL path or query string. Rebuild the APK after changing Android app settings.
 
-**Не помещайте API-ключ в .env.** Вводите его на телевизоре или через утилиту для Mac. Адреса, используемые в приложении, можно извлечь из локального APK. Файлы `.env`, экспорт настроек, каталог `dist` и сборки исключены из Git. В PR включайте только шаблон с тестовыми данными. Перед отправкой проверьте `git status --short` и `git diff --cached`. Старые архивы исходников могут содержать рабочие адреса.
+## Installing on a TCL TV
 
-## Установка на TCL
+1. Copy [app-debug.apk](app/build/outputs/apk/debug/app-debug.apk) to a USB drive and open it with the TV's file manager. If prompted, allow installation from that source. You can revoke the permission after installing.
+2. If the TV is already connected to your computer through ADB, run `adb install -r app/build/outputs/apk/debug/app-debug.apk` instead.
+3. Open **Watchart** from the app list. Obtain your own API key from the catalog provider. Open the settings icon at the top right, or start your first search. Select the API key field, press OK, enter the key, and select Save. You can also replace or delete the key there.
 
-1. Скопируйте [app-debug.apk](app/build/outputs/apk/debug/app-debug.apk) на USB-накопитель и откройте файл через файловый менеджер телевизора. При необходимости разрешите ему установку из этого источника. После установки это разрешение можно отозвать.
-2. Если телевизор уже подключён к компьютеру по ADB, вместо USB можно выполнить `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
-3. Откройте **Watchart** в списке приложений. Получите личный ключ у поставщика каталога. Откройте шестерёнку справа вверху или начните первый поиск. На поле «Ключ API» нажмите OK, введите ключ и выберите «Сохранить». Там же ключ можно заменить или удалить.
+The [example settings file without a secret](docs/catalog.example.xml) shows the local storage format. You do not need to edit files or rebuild the APK to enter a key. A key bundled in an APK can be extracted, so this build does not include one. The key is stored in the TV's private SharedPreferences without additional encryption. Backups are disabled. Anyone with debugging or root access could read the key. Turn off ADB when you no longer need it. The app does not log the key and sends it only to the catalog in the `X-API-KEY` header.
 
-[Пример настроек без секрета](docs/catalog.example.xml) показывает формат локального хранилища. Редактировать файлы и пересобирать APK для ввода ключа не нужно. Встроенный в APK ключ можно извлечь, поэтому эта сборка поставляется без него. Ключ хранится в закрытых SharedPreferences телевизора без дополнительного шифрования. Резервное копирование отключено. При доступе через отладку или root ключ могут прочитать. Не оставляйте ADB включённым без необходимости. Приложение не пишет ключ в лог и передаёт его только в заголовке `X-API-KEY` каталогу.
+## Search and remote control checks
 
-## Поиск и проверка пультом
+The app currently displays Russian labels. In the instructions below, Search means «Найти», Watch means «Смотреть», Retry means «Повторить», Show page means «Показать страницу», and Save means «Сохранить».
 
-- Нажмите OK на строке поиска, введите название и выберите «Найти». Проверьте микрофон и отмену голосового ввода. Для голоса нужен системный обработчик распознавания русской речи.
-- Стрелками выберите фильм, затем сериал. Проверьте постер, описание, рейтинг, жанры и при наличии трейлер. Стрелки вверх и вниз прокручивают длинное описание. Back возвращает к выбранной обложке.
-- Нажмите «Смотреть». Проверьте, что для фильма 507 подставляется число 507 в `WATCHART_FILM_URL`, а для сериала используется `WATCHART_SERIES_URL`. Неопределённый тип или некорректный ID блокируют переход. Ответ сайта, включая 404, отображается как есть.
-- В полном экране OK запускает видео, ставит его на паузу и продолжает просмотр. Один Back возвращает к карточке из плеера, с экрана загрузки или со страницы.
-- Для выбора сезона, серии или озвучки нажмите ↑. Стрелками ← и → переместите мятную рамку на нужное меню. Нажмите OK, затем ↑ или ↓ для выбора пункта и снова OK для подтверждения. После подтверждения OK снова управляет воспроизведением. Ограничения по времени нет.
-- Чтобы отменить выбор в раскрытом списке, нажмите ←. Из верхнего ряда ↑ возвращает управление воспроизведением. Подсказка внизу показывает текущий режим. В сериалах рамка рассчитана на три верхних списка в плеере, проверенном на TCL. При другом расположении кнопок она может не совпасть с нужным элементом. Перед нажатием OK проверьте положение рамки.
-- В ручном режиме ← и → перемещаются между доступными элементами, OK активирует их, ↑ и ↓ прокручивают страницу. Вверху страницы нажмите ↑ или Menu для доступа к панели браузера. Поддержка команд зависит от плеера сайта.
+- Press OK on the search field, enter a title, and select Search. Check microphone input and voice input cancellation. Voice search requires a system service that recognizes Russian speech.
+- Use the arrow keys to select a movie, then a series. Check the poster, description, rating, genres, and trailer when available. Up and Down scroll long descriptions. Back returns to the selected poster.
+- Select Watch. For a movie with ID 507, confirm that 507 replaces `{id}` in `WATCHART_FILM_URL`. Series use `WATCHART_SERIES_URL`. The app blocks navigation when the type is unknown or the ID is invalid. It displays the external site's response as received, including HTTP 404 pages.
+- In full screen, OK starts, pauses, and resumes playback. A single Back returns to the title details from the player, loading screen, or web page.
+- To choose a season, episode, or audio track, press Up. Use Left and Right to move the mint outline to the desired menu. Press OK to open it, use Up and Down to select an item, then press OK again to confirm. OK returns to playback control after confirmation. There is no time limit for choosing an item.
+- Press Left to cancel a selection in an open list. From the top row, Up returns to playback control. A hint at the bottom shows the current mode. For series, the outline is positioned for the three top menus in the player tested on the TCL TV. If the site changes its layout, the outline may miss the menu. Check its position before pressing OK.
+- In the manual browser view, Left and Right move between available elements, OK activates them, and Up and Down scroll the page. At the top of the page, press Up or Menu to reach the browser toolbar. Supported controls depend on the site's player.
 
-## Сборка и тесты
+## Catalog
 
-Нужны JDK 17, Android SDK Platform 35 и Build Tools 35.0.0. Укажите SDK через `ANDROID_HOME` или `sdk.dir` в `local.properties`. Для повторной сборки на этом Mac можно использовать локальные инструменты, если папка `.tools` сохранена.
+The app expects the PoiskKino response format. It identifies title types using `isSeries` and unambiguous `type` values. It uses HTTPS trailer links from `videos.trailers`. Rights to the content remain with their respective holders.
 
-```sh
-# Только для локального комплекта на этом Mac
-export JAVA_HOME="$PWD/.tools/jdk/Contents/Home" ANDROID_HOME="$PWD/.tools/sdk"
-export ANDROID_USER_HOME="$PWD/.tools/android" GRADLE_USER_HOME="$PWD/.tools/gradle-home"
-
-./gradlew assembleDebug testDebugUnitTest lintDebug
-# Только на тестовом устройстве. Gradle может удалить приложение вместе с настройками.
-./gradlew connectedDebugAndroidTest
-```
-
-APK появится в `app/build/outputs/apk/debug/app-debug.apk`. Для обновления поверх установленного приложения нужна та же подпись. Здесь отладочный сертификат находится в `.tools/android/debug.keystore` и исключён из Git. Автотесты используют локальные ответы и HTML, им не нужен ключ. Они не проверяют реальный видеопоток или распознавание речи на TCL.
-
-## Каталог
-
-Приложение использует формат ответов ПоискКино. Тип определяется по `isSeries` и однозначным значениям `type`. Учитываются HTTPS-ссылки из `videos.trailers`. Права на материалы остаются у правообладателей.
-
-На стартовом экране показаны авторские иллюстрации к поисковым подсказкам. Для их повторной генерации выполните `java art/Artwork.java` из корня проекта.
+The home screen includes original artwork for search suggestions. To regenerate it, run `java art/Artwork.java` from the project root.
