@@ -1,0 +1,23 @@
+/.tools/
+.gradle/
+.kotlin/
+.idea/
+**/build/
+local.properties
+*.iml
+*.jks
+*.keystore
+.DS_Store
+
+/dist/
+
+# Local configuration, settings exports and packaged builds
+.env
+.env.*
+*.env
+!/.env.example
+catalog.xml
+catalog.xml.bak
+*.apk
+*.aab
+Watchart-*-source.zip
