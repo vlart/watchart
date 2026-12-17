@@ -24,7 +24,7 @@ import coil.compose.AsyncImage
 
 @Composable
 internal fun PlayerCover(
-    page: Page, error: String?, retry: () -> Unit, showPage: () -> Unit, close: () -> Unit
+    page: Page, error: String?, showHints: Boolean, retry: () -> Unit, showPage: () -> Unit, close: () -> Unit
 ) {
     Box(Modifier.fillMaxSize().background(Night), contentAlignment = Alignment.Center) {
         AsyncImage(page.artwork ?: R.drawable.horizon, null, Modifier.fillMaxSize().blur(16.dp),
@@ -64,7 +64,7 @@ internal fun PlayerCover(
             }
         }
     }
-    if (error == null) Box(Modifier.fillMaxSize().padding(bottom = 34.dp), contentAlignment = Alignment.BottomCenter) {
-        Text("↑   Меню плеера          OK   Пуск / пауза          Назад   К описанию", color = Muted, fontSize = 15.sp)
+    if (showHints && error == null) Box(Modifier.fillMaxSize().padding(bottom = 34.dp), contentAlignment = Alignment.BottomCenter) {
+        Text("↑   Меню      ↓   Управление      →   К заставке      OK   Пуск / пауза      Назад   К описанию", color = Muted, fontSize = 15.sp)
     }
 }
