@@ -18,8 +18,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,7 +81,7 @@ private fun WebView.focusPage(): Boolean {
 }
 
 // Give the focused player its normal keyboard shortcut. Only the site can
-// request a custom fullscreen view. Never change the document or start playback.
+// request a custom fullscreen view. Never change the document when requesting fullscreen.
 private fun WebView.playerFullscreen() {
     if (!isAttachedToWindow || !hasWindowFocus() || !focusPage() || onCheckIsTextEditor()) return
     val now = SystemClock.uptimeMillis()
@@ -94,14 +92,25 @@ private fun WebView.playerFullscreen() {
 }
 
 @Composable
-fun Browser(page: Page, close: () -> Unit, showHints: Boolean = true, open: (Context, String) -> String? = ::openExternal) {
+fun Browser(page: Page, close: () -> Unit, options: PlayerOptions = PlayerOptions(),
+    library: Library? = null, open: (Context, String) -> String? = ::openExternal) {
     var attempt by remember(page) { mutableIntStateOf(0) }
-    key(page, attempt) { BrowserSession(page, close, showHints, open) { attempt++ } }
+    key(page, attempt) {
+        val playback = remember {
+            val film = library?.card?.film
+            val history = library?.history
+            Playback(page, history?.items?.find { it.film.id == film?.id }?.progress) { progress, force ->
+                if (film != null && history != null) history.record(film, progress, force)
+            }
+        }
+        BrowserSession(page, close, options, playback, open) { attempt++ }
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun BrowserSession(page: Page, close: () -> Unit, showHints: Boolean, open: (Context, String) -> String?, retry: () -> Unit) {
+private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions, playback: Playback,
+    open: (Context, String) -> String?, retry: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val leave = remember {
@@ -137,7 +146,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, showHints: Boolean, op
                 override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                     val code = event.keyCode
                     return when {
-                        host.video != null -> super.dispatchKeyEvent(event)
+                        host.video != null || playback.sendingEnter -> super.dispatchKeyEvent(event)
                         !manual && code != KeyEvent.KEYCODE_F && code != KeyEvent.KEYCODE_BACK -> true
                         code == KeyEvent.KEYCODE_MENU ||
                             (code == KeyEvent.KEYCODE_DPAD_UP && !canScrollVertically(-1)) -> {
@@ -193,6 +202,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, showHints: Boolean, op
                     }
                     // HTTP responses including 404 are left to the site.
                 }
+                playback.attach(this)
                 loadUrl(page.url)
             }
         } catch (_: RuntimeException) { null }
@@ -206,24 +216,33 @@ private fun BrowserSession(page: Page, close: () -> Unit, showHints: Boolean, op
     }
     LaunchedEffect(manual, video, error) {
         if (manual || video != null || error != null) return@LaunchedEffect
-        delay(15000)
+        delay(if (page.targetEpisode == null) 15000L else 30000L)
         timedOut = true
     }
     LaunchedEffect(loaded, manual, video, error) {
         if (!loaded || manual || error != null || web == null || video != null) return@LaunchedEffect
-        // Player scripts can become ready later than the surrounding document.
-        for (wait in listOf(1500L, 3500L)) {
-            delay(wait)
-            if (host.enteredFullscreen) break
+        delay(1500)
+        if (page.targetEpisode != null) {
+            // Presentation does not depend on the history bridge. Keep selection running
+            // in the same document when Chromium attaches its fullscreen surface.
+            kotlinx.coroutines.withTimeoutOrNull(5000) { playback.chooseEpisode() }
+        } else playback.prepare(web)
+        repeat(if (page.targetEpisode == null) 2 else 4) {
+            if (host.enteredFullscreen) return@LaunchedEffect
             web.playerFullscreen()
+            delay(3500)
         }
     }
     val frame = remember(video) {
-        video?.let { PlayerFrame(context).apply {
+        video?.let { PlayerFrame(context, options).apply {
             onBack = leave
             series = page.series
             window = (context as? android.app.Activity)?.window
         } }
+    }
+    DisposableEffect(frame) {
+        playback.bind(frame)
+        onDispose { playback.bind(null) }
     }
     fun backPressed() = frame?.back() ?: leave()
     BackHandler { backPressed() }
@@ -231,13 +250,14 @@ private fun BrowserSession(page: Page, close: () -> Unit, showHints: Boolean, op
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> web?.onResume()
-                Lifecycle.Event.ON_PAUSE -> web?.onPause()
+                Lifecycle.Event.ON_PAUSE -> { playback.flush(); web?.onPause() }
                 else -> Unit
             }
         }
         owner.lifecycle.addObserver(observer)
         onDispose {
             owner.lifecycle.removeObserver(observer)
+            playback.close()
             host.release()
             web?.stopLoading()
             web?.destroy()
@@ -268,7 +288,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, showHints: Boolean, op
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Action("Назад", Modifier.size(32.dp).focusRequester(back).focusProperties {
                     right = if (web != null && !failure) expand else external
-                }, icon = Icons.AutoMirrored.Filled.ArrowBack,
+                }, icon = lineIcon(R.drawable.ic_back),
                     iconOnly = true, onClick = leave)
                 Text(page.title, Modifier.weight(1f), color = White, fontSize = 16.sp,
                     overflow = TextOverflow.Ellipsis, maxLines = 1)
@@ -318,7 +338,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, showHints: Boolean, op
                 },
                 modifier = Modifier.fillMaxSize(), onRelease = { it.removeAllViews() }
             )
-            if (showHints && frame.hint.isNotEmpty()) {
+            if (options.hints && frame.hint.isNotEmpty()) {
                 Text(frame.hint, color = White, fontSize = 16.sp,
                     modifier = Modifier.align(if (frame.settingsOpen) Alignment.BottomStart else Alignment.BottomCenter)
                         .padding(start = if (frame.settingsOpen) 24.dp else 0.dp, bottom = 74.dp)
@@ -329,7 +349,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, showHints: Boolean, op
         androidx.compose.animation.AnimatedVisibility(
             visible = !manual && video == null, enter = EnterTransition.None, exit = fadeOut(tween(180))
         ) {
-            PlayerCover(page, error, showHints, retry, { manual = true }, leave)
+            PlayerCover(page, error, options.hints, retry, { manual = true }, leave)
         }
     }
     LaunchedEffect(failure, manual, video, error) {

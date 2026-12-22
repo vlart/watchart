@@ -27,7 +27,7 @@ fun Voice(onResult: (String) -> Unit) {
     fun unavailable() {
         Toast.makeText(context, "Голосовой ввод недоступен. Введите название с клавиатуры", Toast.LENGTH_LONG).show()
     }
-    Action("Голосовой поиск", Modifier.size(48.dp), ImageVector.vectorResource(R.drawable.microphone),
+    Action("Голосовой поиск", Modifier.size(44.dp), ImageVector.vectorResource(R.drawable.microphone),
         iconOnly = true) {
         try {
             launcher.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {

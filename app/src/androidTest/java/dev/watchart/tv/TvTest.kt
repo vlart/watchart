@@ -87,12 +87,20 @@ class TvTest {
         val model = Library().apply { settings = true }
         var hints = true
         ui.setContent {
-            Watchart(model, fake, true, saveHints = { hints = it }) { fail("Unexpected API key change") }
+            Watchart(model, fake, true, saveOptions = { hints = it.hints }) { fail("Unexpected API key change") }
         }
         key(KeyEvent.KEYCODE_DPAD_DOWN)
         ui.onNodeWithText("Показывать подсказки").assertIsFocused().assertIsOn()
         key(KeyEvent.KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Показывать подсказки").assertIsOff()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Автопропуск заставки").assertIsFocused().assertIsOff()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Автопропуск концовки").assertIsFocused().assertIsOff()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Продолжать с места остановки").assertIsFocused().assertIsOn()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Сохранять историю").assertIsFocused().assertIsOn()
         key(KeyEvent.KEYCODE_DPAD_DOWN)
         ui.onNodeWithText("Сохранить").assertIsFocused()
         key(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -101,7 +109,139 @@ class TvTest {
             model.settings = true
         }
         ui.onNodeWithText("Показывать подсказки").assertIsOff()
-        ui.onNodeWithText("Удалить ключ").assertIsDisplayed()
+        ui.onNodeWithText("Удалить ключ").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun compactHistoryAndWatchedToggle() {
+        val model = Library().apply { historyOpen = true }
+        for (i in 1..5) {
+            model.history.record(film.copy(id = i.toLong(), title = "Фильм $i"),
+                Progress(50.0, 600.0, null, null, ""), true, now = i.toLong())
+        }
+        ui.setContent { Watchart(model, fake, true) {} }
+        for (i in 1..5) ui.onNodeWithText("Фильм $i").assertIsDisplayed()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithContentDescription("Отметить фильм как просмотренный").performClick()
+        ui.runOnIdle { assertEquals(4, model.history.continuing.size) }
+        ui.onNodeWithContentDescription("Снять отметку «Просмотрено»").performClick()
+        ui.runOnIdle { assertEquals(5, model.history.continuing.size) }
+    }
+
+    @Test fun episodeHistory() {
+        val model = Library().apply { historyOpen = true }
+        val series = film.copy(kind = Kind.Series, seasons = mapOf(1 to 3, 2 to 4))
+        model.history.record(series, Progress(500.0, 1500.0, 1, 1, "", ended = true), true, now = 100)
+        model.history.record(series, Progress(60.0, 1500.0, 2, 3, ""), true, now = 100)
+        ui.setContent { Watchart(model, fake, true) {} }
+        ui.onNodeWithText("Сезон 2  ·  Серия 3").assertIsDisplayed()
+        ui.onNodeWithText("Сезон 1  ·  Серия 1").assertIsDisplayed()
+        ui.onNodeWithText("Просмотрено").assertIsDisplayed()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Сезоны").performClick()
+        ui.onNodeWithText("Сезон 2").assertIsFocused()
+        ui.onNodeWithContentDescription("Просмотрено 4%").assertIsDisplayed()
+        ui.onNodeWithText("Нет прогресса").assertDoesNotExist()
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        ui.onNodeWithText("Сезон 1").assertIsFocused()
+        ui.onNodeWithContentDescription("Просмотрено").assertIsDisplayed()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Серия 1").assertIsFocused()
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText("Сезоны").assertIsFocused()
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText("Сезон 2  ·  Серия 3").assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Сезоны").performClick()
+        ui.onNodeWithText("Сезон 1").assertIsFocused()
+    }
+
+    @Test fun longPressHistoryRemoval() {
+        val model = Library().apply { historyOpen = true }
+        val pos = Progress(60.0, 1500.0, 1, 1, "")
+        model.history.record(film, pos, true)
+        model.history.record(film.copy(id = 8, title = "Север", kind = Kind.Series), pos, true)
+        ui.setContent { Watchart(model, fake, true) {} }
+        fun hold(cancelEarly: Boolean = false) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val center = KeyEvent.KEYCODE_DPAD_CENTER
+            inst.sendKeySync(KeyEvent(now, now, KeyEvent.ACTION_DOWN, center, 0))
+            try {
+                if (cancelEarly) {
+                    Thread.sleep(650)
+                    return
+                }
+                ui.waitUntil(3000) {
+                    ui.onAllNodesWithText("Удалить из истории?").fetchSemanticsNodes().isNotEmpty()
+                }
+                ui.onNodeWithText("Отмена").assertIsFocused()
+                inst.sendKeySync(KeyEvent(now, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, center, 2))
+            } finally {
+                inst.sendKeySync(KeyEvent(now, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, center, 0))
+            }
+            ui.onNodeWithText("Отмена").assertIsFocused()
+        }
+        ui.onNodeWithText("Север").assertIsFocused()
+        hold(cancelEarly = true)
+        ui.onNodeWithText("Удалить из истории?").assertDoesNotExist()
+        ui.onNodeWithText("Север").assertIsFocused()
+        hold()
+        ui.onNodeWithText("Отмена").assertIsFocused()
+        key(KeyEvent.KEYCODE_BACK)
+        ui.runOnIdle { assertEquals(2,model.history.items.size) }
+        hold()
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        ui.runOnIdle { assertEquals(507L,model.history.items.single().film.id) }
+        hold()
+        ui.onNodeWithText("Удалить").performClick()
+        ui.runOnIdle { assertTrue(model.history.items.isEmpty()) }
+        ui.onNodeWithText("Назад").assertIsFocused()
+    }
+
+    @Test fun mixedHistoryAndClear() {
+        val model = Library()
+        val progress = Progress(500.0, 1500.0, null, null, "")
+        model.history.record(film, progress, true)
+        model.history.record(film.copy(id = 8, title = "Север"), progress.copy(ended = true), true)
+        ui.setContent { Watchart(model, fake, true) {} }
+        ui.onNodeWithText("Север").assertDoesNotExist()
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        ui.onNodeWithText("История").assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Просмотрено").assertIsDisplayed()
+        ui.onNodeWithText(film.title).assertIsDisplayed()
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText("История").assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Очистить историю").performClick()
+        ui.runOnIdle { assertEquals(2, model.history.items.size) }
+        ui.onNodeWithText("Точно очистить?").performClick()
+        ui.runOnIdle { assertTrue(model.history.items.isEmpty()) }
+    }
+
+    @Test fun historyAndStartOver() {
+        val model = Library()
+        val progress = Progress(951.293, 2799.15, 1, 2, "Original")
+        model.history.record(film.copy(kind = Kind.Series), progress, true)
+        ui.setContent { Watchart(model, fake, true) {} }
+        ui.onNodeWithText("Продолжить просмотр").assertIsDisplayed()
+        ui.onNodeWithText("15:51  /  46:39").assertIsDisplayed()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Продолжить").assertIsFocused()
+        ui.onNodeWithText("С начала").assertIsDisplayed()
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithContentDescription("Убрать из истории").performClick()
+        ui.onNodeWithText("Удалить").performClick()
+        ui.onNodeWithText("Смотреть").assertIsFocused()
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText("Продолжить просмотр").assertDoesNotExist()
     }
 
     @Test fun externalIntentAndMissingBrowser() {
@@ -270,7 +410,7 @@ class TvTest {
                 if (e.key === ' ') document.title = "playback"
             })</script></body>"""
         val data = android.util.Base64.encodeToString(html.toByteArray(), android.util.Base64.NO_WRAP)
-        ui.setContent { Browser(Page("Сериал", "data:text/html;base64,$data", true, series = true), {}, showHints = false) }
+        ui.setContent { Browser(Page("Сериал", "data:text/html;base64,$data", true, series = true), {}, options = PlayerOptions(hints = false)) }
         val web = ui.runOnIdle { requireNotNull(findBrowser(ui.activity.window.decorView)) }
         ui.waitUntil(10000) { ui.runOnIdle {
             val root = ui.activity.window.decorView
@@ -358,12 +498,12 @@ class TvTest {
         return openTestPlayer(html, true)
     }
 
-    private fun openTestPlayer(html: String, series: Boolean): WebView {
+    private fun openTestPlayer(html: String, series: Boolean, options: PlayerOptions = PlayerOptions()): WebView {
         val data = android.util.Base64.encodeToString(html.toByteArray(), android.util.Base64.NO_WRAP)
         val closed = androidx.compose.runtime.mutableStateOf(false)
         ui.setContent {
             if (!closed.value) Browser(Page("Сериал", "data:text/html;base64,$data", true, series = series),
-                { closed.value = true })
+                { closed.value = true }, options)
         }
         val web = ui.runOnIdle { requireNotNull(findBrowser(ui.activity.window.decorView)) }
         ui.waitUntil(10000) { ui.runOnIdle {
@@ -416,6 +556,115 @@ class TvTest {
             .fetchSemanticsNodes().isEmpty() }
         Thread.sleep(200)
         assertEquals("expired", ui.runOnIdle { web.title })
+    }
+
+    @Test fun separateAutoskipsSaveAndCancel() {
+        val model = Library().apply { settings = true }
+        var saved = PlayerOptions()
+        ui.setContent {
+            Watchart(model, fake, true, saveOptions = { saved = it }) { fail("API key changed") }
+        }
+        ui.onNodeWithText("Автопропуск заставки").assertIsOff().performClick()
+        ui.onNodeWithText("Автопропуск концовки").assertIsOff()
+        ui.onNodeWithText("Сохранить").performClick()
+        ui.runOnIdle {
+            assertEquals(PlayerOptions(skipIntro = true), saved)
+            model.settings = true
+        }
+        ui.onNodeWithText("Автопропуск заставки").assertIsOn()
+        ui.onNodeWithText("Автопропуск концовки").performClick()
+        ui.onNodeWithText("Отмена").performClick()
+        ui.runOnIdle { model.settings = true }
+        ui.onNodeWithText("Автопропуск концовки").assertIsOff().performClick()
+        ui.onNodeWithText("Сохранить").performClick()
+        ui.runOnIdle { assertEquals(PlayerOptions(skipIntro = true, skipEnding = true), saved) }
+    }
+
+    // Local, silent controls with persistent prompts expose duplicate activation.
+    private fun openPrompt(label: String, options: PlayerOptions, series: Boolean = true): WebView {
+        val html = """<!doctype html><meta charset="utf-8"><div id="player">
+            <style>
+              #player {background:black}
+              #prompt {position:absolute;right:1.04vw;bottom:6.25vw;height:3.44vw;padding:0 1.04vw;
+                border:0;border-radius:.52vw;background:#23282f;color:white;font:bold 1.3vw sans-serif}
+            </style>
+            <button id="prompt">$label</button></div>
+            <script>
+              const p = document.getElementById('prompt')
+              let count = 0
+              p.onclick = () => document.title = 'hit ' + (++count)
+              document.addEventListener('keydown', e => {
+                if (e.key === 'f') document.getElementById('player').requestFullscreen()
+                if (e.key === ' ') e.preventDefault()
+                if (e.key === 'n') p.textContent = 'Далее 12 серия'
+                if (e.key === 'i') p.textContent = 'Пропустить заставку'
+              })
+              document.title = 'ready'
+            </script>"""
+        val web = openTestPlayer(html, series, options)
+        Thread.sleep(500)
+        return web
+    }
+
+    private fun expectHits(web: WebView, count: Int) {
+        ui.waitUntil(5500) { ui.runOnIdle { web.title == "hit $count" } }
+    }
+
+    @Test fun manualNextEpisode() {
+        val web = openPrompt("Далее 2 серия", PlayerOptions())
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        ui.waitUntil(2000) { ui.onAllNodesWithText("Следующая серия", substring = true)
+            .fetchSemanticsNodes().isNotEmpty() }
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        expectHits(web, 1)
+    }
+
+    @Test fun autoEndingOnlyWhilePlaying() {
+        val web = openPrompt("Пропустить заставку", PlayerOptions(skipEnding = true))
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        Thread.sleep(2000)
+        assertEquals("ready", ui.runOnIdle { web.title })
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        key(KeyEvent.KEYCODE_N)
+        Thread.sleep(1700)
+        assertEquals("ready", ui.runOnIdle { web.title })
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        expectHits(web, 1)
+        Thread.sleep(2200)
+        assertEquals("hit 1", ui.runOnIdle { web.title })
+    }
+
+    @Test fun autoIntroOnly() {
+        val web = openPrompt("Далее 3 серия", PlayerOptions(skipIntro = true))
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        Thread.sleep(2200)
+        assertEquals("ready", ui.runOnIdle { web.title })
+        key(KeyEvent.KEYCODE_I)
+        expectHits(web, 1)
+    }
+
+    @Test fun autoCreditsMovie() {
+        val web = openPrompt("Пропустить титры", PlayerOptions(skipEnding = true), series = false)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        expectHits(web, 1)
+    }
+
+    @Test fun autoSkipIgnoresUnrelatedButton() {
+        val web = openPrompt("Открыть настройки", PlayerOptions(skipIntro = true, skipEnding = true))
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        Thread.sleep(2300)
+        assertEquals("ready", ui.runOnIdle { web.title })
+    }
+
+    @Test fun autoSkipRespectsManualCancel() {
+        val web = openPrompt("Далее 3 серия", PlayerOptions(skipEnding = true))
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        ui.waitUntil(2000) { ui.onAllNodesWithText("Следующая серия", substring = true)
+            .fetchSemanticsNodes().isNotEmpty() }
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        Thread.sleep(2100)
+        assertEquals("ready", ui.runOnIdle { web.title })
     }
 
     @Test fun movieSkipIntroWithRemote() {

@@ -33,6 +33,7 @@ data class Film(
     val description: String? = null,
     val genres: List<String> = emptyList(),
     val trailer: String? = null,
+    val seasons: Map<Int, Int> = emptyMap(),
 ) {
     val problem: String? get() = when {
         id == null || id <= 0 -> "У этого результата нет корректного ID"
@@ -67,11 +68,24 @@ private fun JSONObject.kind(): Kind {
     }
 }
 
+internal fun JSONObject.seasonSizes(): Map<Int, Int> {
+    val list = optJSONArray("seasonsInfo") ?: return emptyMap()
+    return buildMap {
+        for (i in 0 until list.length()) {
+            val season = list.optJSONObject(i) ?: continue
+            val number = season.optInt("number")
+            val count = season.optInt("episodesCount")
+            if (number in 1..10000 && count in 1..100000) put(number, count)
+        }
+    }
+}
+
 internal fun parseFilm(json: JSONObject): Film = with(json) {
     val poster = optJSONObject("poster")
     val genres = optJSONArray("genres")
     val videos = optJSONObject("videos")?.optJSONArray("trailers")
     Film(
+        seasons = seasonSizes(),
         trailer = videos?.let { list ->
             (0 until list.length()).firstNotNullOfOrNull { list.optJSONObject(it)?.https("url") }
         },
@@ -97,6 +111,7 @@ internal fun parseSearch(json: JSONObject): List<Film> {
 interface Catalog {
     suspend fun search(query: String): List<Film>
     suspend fun details(film: Film): Film
+    suspend fun seasons(film: Film): Map<Int, Int> = details(film).seasons
 }
 
 class CatalogFailure(val reason: String) : IOException()
@@ -133,6 +148,21 @@ class PoiskKino(private val token: () -> String) : Catalog {
     override suspend fun search(query: String) =
         request(searchUrl(query), ::parseSearch)
 
+    override suspend fun seasons(film: Film): Map<Int, Int> {
+        val id = film.id ?: return emptyMap()
+        val url = BuildConfig.SEASONS_URL.replace("{id}", id.toString())
+        if (URI(url).authority != URI(detailsUrl(id)).authority) return emptyMap()
+        return request(url) { data ->
+            val docs = data.getJSONArray("docs")
+            val clean = org.json.JSONArray()
+            for (i in 0 until docs.length()) {
+                val row = docs.optJSONObject(i) ?: continue
+                if (row.optLong("movieId") == id) clean.put(row)
+            }
+            JSONObject().put("seasonsInfo", clean).seasonSizes()
+        }
+    }
+
     override suspend fun details(film: Film) = request(detailsUrl(film.id
         ?: throw CatalogFailure("Не указан ID карточки"))) { data ->
         val full = parseFilm(data)
@@ -147,6 +177,7 @@ class PoiskKino(private val token: () -> String) : Catalog {
             poster = full.poster ?: film.poster, backdrop = full.backdrop ?: film.backdrop,
             description = full.description ?: film.description,
             rating = full.rating ?: film.rating, year = full.year ?: film.year,
+            seasons = full.seasons.ifEmpty { film.seasons },
             genres = full.genres.ifEmpty { film.genres }
         )
     }

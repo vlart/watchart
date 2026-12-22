@@ -35,14 +35,14 @@ internal fun PlayerCover(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Image(painterResource(R.drawable.mark), null, Modifier.size(50.dp))
                 Spacer(Modifier.width(10.dp))
-                Text("Watchart", color = White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("Watchart", color = White, fontSize = 26.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(26.dp))
-            Text(page.title, color = White, fontWeight = FontWeight.Bold, fontSize = 32.sp,
+            Text(page.title, color = White, fontWeight = FontWeight.Medium, fontSize = 32.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(16.dp))
             if (error == null) {
-                Text("Подготавливаем плеер…", color = Muted, fontSize = 18.sp)
+                Text(if (page.targetEpisode == null) "Подготавливаем плеер…" else "Сезон ${page.targetSeason}  ·  Серия ${page.targetEpisode}", color = Muted, fontSize = 18.sp)
                 Spacer(Modifier.height(24.dp))
                 val transition = rememberInfiniteTransition(label = "loading")
                 val position by transition.animateFloat(-1f, 1f,
@@ -65,6 +65,6 @@ internal fun PlayerCover(
         }
     }
     if (showHints && error == null) Box(Modifier.fillMaxSize().padding(bottom = 34.dp), contentAlignment = Alignment.BottomCenter) {
-        Text("↑   Меню      ↓   Управление      →   К заставке      OK   Пуск / пауза      Назад   К описанию", color = Muted, fontSize = 15.sp)
+        Text("↑   Меню      ↓   Управление      →   Пропуск      OK   Пуск / пауза      Назад   К описанию", color = Muted, fontSize = 15.sp)
     }
 }
