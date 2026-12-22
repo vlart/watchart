@@ -8,7 +8,7 @@ import android.view.PixelCopy
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// Sample only the control row or the intro prompt in this window.
+// Sample only the control row or a skip prompt in this window.
 // Keep the measured bounds and discard the pixels after each check.
 internal data class PlayerBars(val fields: List<RectF> = emptyList(), val captions: Boolean = false,
     val playFocused: Boolean = false, val topFocus: Int = -1) {
@@ -63,9 +63,7 @@ internal data class PlayerBars(val fields: List<RectF> = emptyList(), val captio
             }
         }
 
-        // The player's intro prompt remains above the bottom row even when the
-        // transport controls are hidden. Match both edges and the two-word label.
-        fun skipIntro(frame: PlayerFrame, result: (RectF?) -> Unit) {
+        fun skipPrompt(frame: PlayerFrame, result: (SkipPrompt?) -> Unit) {
             val d = frame.resources.displayMetrics.density
             val w = frame.width
             val h = frame.height
@@ -82,23 +80,13 @@ internal data class PlayerBars(val fields: List<RectF> = emptyList(), val captio
                 while (left > 0 && edge(left - 1)) left--
                 while (right < width && edge(right)) right++
                 val size = right - left
-                if (size !in (136*d).roundToInt()..(164*d).roundToInt() ||
+                if (size !in (86*d).roundToInt()..(170*d).roundToInt() ||
                     width - right !in (6*d).roundToInt()..(14*d).roundToInt()) {
                     return@sampleRegion result(null)
                 }
-                val ink = BooleanArray(size) { x ->
-                    (height / 3..2 * height / 3).any { y ->
-                        val c = pixels[y * width + left + x]
-                        (c and 255) > 155 && (c shr 8 and 255) > 155 && (c shr 16 and 255) > 155
-                    }
-                }
-                val start = ink.indexOfFirst { it }
-                val end = ink.indexOfLast { it }
-                val gap = (size * 52 / 100..size * 62 / 100).any { !ink[it] && !ink[it + 1] }
-                if (!gap || start !in size / 30..size / 8 || size - end !in size / 30..size / 8 ||
-                    ink.count { it } < size / 2) return@sampleRegion result(null)
-
-                result(RectF(area.left + left - 2*d, h - 96*d, area.left + right + 2*d, h - 58*d))
+                val kind = SkipLabels.recognize(pixels, width, left, right, d)
+                if (kind == null) return@sampleRegion result(null)
+                result(SkipPrompt(kind, RectF(area.left + left - 2*d, h - 96*d, area.left + right + 2*d, h - 58*d)))
             }
         }
 

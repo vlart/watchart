@@ -33,11 +33,21 @@ fun endpoint(name: String, token: String = ""): String {
     return value
 }
 
+fun origin(name: String) = endpoint(name).also {
+    require(it.isEmpty() || it.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?"))) {
+        "WATCHART_$name must be a single HTTPS origin without a trailing slash"
+    }
+}
+
 val appConfig = mapOf(
     "SEARCH_URL" to endpoint("SEARCH_URL", "{query}"),
+    "SEASONS_URL" to endpoint("SEASONS_URL", "{id}"),
     "DETAILS_URL" to endpoint("DETAILS_URL", "{id}"),
     "FILM_URL" to endpoint("FILM_URL", "{id}"),
     "SERIES_URL" to endpoint("SERIES_URL", "{id}"),
+    "PLAYER_ORIGIN" to origin("PLAYER_ORIGIN"),
+    "VIEWER_ORIGIN" to origin("VIEWER_ORIGIN"),
+    "ALTERNATE_VIEWER_ORIGIN" to origin("ALTERNATE_VIEWER_ORIGIN"),
     "CATALOG_SITE" to endpoint("CATALOG_SITE"),
     "KEY_BOT" to config("KEY_BOT").also {
         require(it.isEmpty() || it.matches(Regex("@[a-zA-Z0-9_]+"))) { "Проверьте WATCHART_KEY_BOT в .env" }
@@ -51,8 +61,8 @@ android {
         applicationId = "dev.watchart.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.6.2"
+        versionCode = 21
+        versionName = "1.13.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         appConfig.forEach { (name, value) ->
             buildConfigField("String", name, "\"$value\"")
@@ -71,6 +81,8 @@ android {
 dependencies {
     val compose = platform("androidx.compose:compose-bom:2025.06.01")
     implementation(compose)
+    implementation("androidx.tvprovider:tvprovider:1.0.0")
+    implementation("androidx.webkit:webkit:1.13.0")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")

@@ -18,9 +18,18 @@ sealed interface Results {
 
 data class Card(val film: Film, val loading: Boolean, val error: String? = null)
 data class Page(val title: String, val url: String, val autoFullscreen: Boolean = false, val artwork: String? = null,
-    val series: Boolean = false)
+    val series: Boolean = false, val resume: Boolean = true,
+    val targetSeason: Int? = null, val targetEpisode: Int? = null)
 
 class Library : ViewModel() {
+    internal val history = History()
+    var historyOpen by mutableStateOf(false)
+    var historyKey: String? = null
+    var seasonsOpen by mutableStateOf(false)
+    var returnToSeasons = false
+    internal var selectedEpisode: EpisodeId? = null
+    var returnToHistoryButton = false
+    var recentId: Long? = null
     var query by mutableStateOf("")
     var results by mutableStateOf<Results>(Results.Home)
         private set
@@ -43,6 +52,7 @@ class Library : ViewModel() {
             results = Results.Error("Введите название фильма или сериала")
             return
         }
+        recentId = null
         results = Results.Loading
         job = viewModelScope.launch {
             try {
@@ -56,6 +66,7 @@ class Library : ViewModel() {
     fun select(film: Film, catalog: Catalog) {
         job?.cancel()
         val valid = (film.id ?: 0L) > 0
+        selectedEpisode = null
         card = Card(film, valid)
         if (!valid) return
         job = viewModelScope.launch {
@@ -67,12 +78,25 @@ class Library : ViewModel() {
         }
     }
 
-    fun watch() {
+    internal fun resumePreview(film: Film, resume: Boolean) {
+        card = Card(film, false)
+        watch(resume)
+    }
+
+    fun watch(resume: Boolean = true) {
         val selected = card ?: return
         if (!selected.loading) selected.film.watchUrl?.let {
             page = Page(selected.film.title, it, autoFullscreen = true,
-                artwork = selected.film.backdrop ?: selected.film.poster, series = selected.film.kind == Kind.Series)
+                artwork = selected.film.backdrop ?: selected.film.poster, series = selected.film.kind == Kind.Series, resume = resume)
         }
+    }
+
+    internal fun playEpisode(key: EpisodeId) {
+        val film = card?.film ?: return
+        if (film.kind != Kind.Series || key.number <= 0) return
+        selectedEpisode = key
+        page = Page(film.title, film.watchUrl ?: return, true, film.backdrop ?: film.poster,
+            series = true, resume = false, targetSeason = key.season, targetEpisode = key.number)
     }
 
     fun trailer() {
@@ -84,9 +108,17 @@ class Library : ViewModel() {
         when {
             page != null -> page = null
             settings -> settings = false
+            seasonsOpen -> {
+                seasonsOpen = false
+                returnToSeasons = true
+            }
             card != null -> {
                 job?.cancel()
                 card = null
+            }
+            historyOpen -> {
+                historyOpen = false
+                returnToHistoryButton = true
             }
             else -> {
                 job?.cancel()

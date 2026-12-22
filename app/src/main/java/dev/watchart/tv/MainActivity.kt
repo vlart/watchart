@@ -1,6 +1,8 @@
 package dev.watchart.tv
 
 import android.os.Bundle
+import android.content.Intent
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -10,7 +12,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -26,18 +27,48 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 
+data class PlayerOptions(
+    val hints: Boolean = true,
+    val skipIntro: Boolean = false,
+    val skipEnding: Boolean = false,
+    val resume: Boolean = true,
+    val saveHistory: Boolean = true
+)
+
 class MainActivity : ComponentActivity() {
     private val library by viewModels<Library>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("catalog", MODE_PRIVATE)
+        val app = applicationContext
+        library.history.attach(getSharedPreferences("history", MODE_PRIVATE)) { items ->
+            if (Build.VERSION.SDK_INT >= 26) HomePreview.enqueue(app, items)
+        }
         val catalog = PoiskKino { prefs.getString("key", null).orEmpty() }
         val preferences = getSharedPreferences("interface", MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= 26 && savedInstanceState == null && intent.action == Intent.ACTION_VIEW) {
+            library.history.continuing.firstOrNull { it.film.id?.let(HomePreview::link) == intent.data }?.let {
+                library.resumePreview(it.film, true)
+            }
+        }
         setContent {
             Watchart(library, catalog, prefs.contains("key"),
-                initialHints = preferences.getBoolean("hints", true),
-                saveHints = { preferences.edit { putBoolean("hints", it) } }) { key ->
+                initialOptions = PlayerOptions(
+                    hints = preferences.getBoolean("hints", true),
+                    skipIntro = preferences.getBoolean("skipIntro", false),
+                    skipEnding = preferences.getBoolean("skipEnding", false),
+                    resume = preferences.getBoolean("resume", true),
+                    saveHistory = library.history.enabled
+                ),
+                saveOptions = { options ->
+                    preferences.edit {
+                        putBoolean("hints", options.hints)
+                        putBoolean("skipIntro", options.skipIntro)
+                        putBoolean("skipEnding", options.skipEnding)
+                        putBoolean("resume", options.resume)
+                    }
+                }) { key ->
                 prefs.edit { putString("key", key.ifEmpty { null }) }
             }
         }
@@ -46,8 +77,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
-    initialHints: Boolean = true, saveHints: (Boolean) -> Unit = {}, save: (String) -> Unit) {
-    var hints by remember { mutableStateOf(initialHints) }
+    initialOptions: PlayerOptions = PlayerOptions(), saveOptions: (PlayerOptions) -> Unit = {}, save: (String) -> Unit) {
+    var options by remember { mutableStateOf(initialOptions) }
     var hasKey by remember { mutableStateOf(configured) }
     var pending by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -58,20 +89,23 @@ fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
             model.settings = true
         } else model.search(catalog)
     }
-    BackHandler(model.settings || model.card != null || model.results != Results.Home || model.query.isNotEmpty()) {
+    BackHandler(model.historyOpen || model.settings || model.card != null || model.results != Results.Home || model.query.isNotEmpty()) {
         pending = false
         model.back()
     }
-    MaterialTheme {
+    MaterialTheme(typography = androidx.tv.material3.Typography(
+        bodyLarge = androidx.compose.ui.text.TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Normal)
+    )) {
         Box(Modifier.fillMaxSize().background(Night)) {
             val page = model.page
             val card = model.card
             when {
-                page != null -> Browser(page, model::back, hints)
-                model.settings -> Settings(hasKey, hints, onCancel = { pending = false; model.back() }) { newKey, show ->
+                page != null -> Browser(page, model::back, options, model)
+                model.settings -> Settings(hasKey, options, model.history, onCancel = { pending = false; model.back() }) { newKey, updated ->
                     keyboard?.hide()
-                    hints = show
-                    saveHints(show)
+                    options = updated
+                    model.history.enable(updated.saveHistory)
+                    saveOptions(updated)
                     if (newKey != null) {
                         save(newKey)
                         hasKey = newKey.isNotEmpty()
@@ -81,12 +115,14 @@ fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
                     if (newKey == "") model.back()
                     pending = false
                 }
+                card != null && model.seasonsOpen -> EpisodeScreen(card.film, model, catalog)
                 card != null -> AnimatedVisibility(
                     visibleState = remember { androidx.compose.animation.core.MutableTransitionState(false).apply {
                         targetState = true
                     } },
                     enter = fadeIn(tween(190)) + slideInHorizontally(tween(190)) { it / 45 }
-                ) { Details(card, model) }
+                ) { Details(card, model, options.resume) }
+                model.historyOpen -> HistoryScreen(model, catalog)
                 else -> Discover(model, catalog, hasKey, search)
             }
         }
@@ -94,35 +130,70 @@ fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
 }
 
 @Composable
-private fun Settings(hasKey: Boolean, initialHints: Boolean, onCancel: () -> Unit, onSave: (String?, Boolean) -> Unit) {
-    var hints by remember { mutableStateOf(initialHints) }
+private fun Settings(hasKey: Boolean, initialOptions: PlayerOptions, history: History, onCancel: () -> Unit, onSave: (String?, PlayerOptions) -> Unit) {
+    var options by remember { mutableStateOf(initialOptions) }
     val keyHint = BuildConfig.KEY_BOT.takeIf { it.isNotEmpty() }
         ?.let { " Получите его в Telegram у $it и введите здесь." }.orEmpty()
     val site = BuildConfig.CATALOG_SITE.takeIf { it.isNotEmpty() }
         ?.let { " (${java.net.URI(it).host})" }.orEmpty()
     val saveButton = remember { FocusRequester() }
+    val switches = remember { List(5) { FocusRequester() } }
     val field = remember { FocusRequester() }
     var key by remember { mutableStateOf("") }
     var invalid by remember { mutableStateOf(false) }
     val submit = {
         val trimmed = key.trim()
         invalid = trimmed.any { it.code !in 33..126 }
-        if (!invalid) onSave(trimmed.ifEmpty { null }, hints)
+        if (!invalid) onSave(trimmed.ifEmpty { null }, options)
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(Modifier.width(585.dp).verticalScroll(rememberScrollState()).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(17.dp)) {
-            Text("Настройки", color = White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-            Text(if (hasKey) "Ключ сохранён на этом телевизоре. Чтобы заменить его, введите новый."
+        Column(Modifier.width(800.dp).verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Настройки", color = White, fontSize = 30.sp, fontWeight = FontWeight.Normal)
+            SettingsGroup("Каталог")
+            Text(if (hasKey) "Ключ уже сохранён. Для замены введи новый ключ."
                  else "Для поиска нужен ключ ПоискКино.$keyHint",
                 color = Muted, fontSize = 18.sp, lineHeight = 25.sp)
             Entry(key, "Ключ API", Modifier.fillMaxWidth().focusRequester(field), true, { key = it }, submit)
             if (invalid) Text("Введите ключ без пробелов", color = Mint, fontSize = 16.sp)
-            HintSwitch(hints, saveButton) { hints = it }
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val canSkip = android.os.Build.VERSION.SDK_INT >= 26
+            SettingsGroup("Интерфейс")
+            SettingsSwitch("Показывать подсказки", "Управление плеером с пульта", options.hints,
+                switches[0], field, if (canSkip) switches[1] else switches[3]) {
+                options = options.copy(hints = it)
+            }
+            SettingsGroup("Плеер")
+            if (canSkip) {
+                SettingsSwitch("Автопропуск заставки", "Пропускать вступление, когда появится кнопка",
+                    options.skipIntro, switches[1], switches[0], switches[2]) {
+                    options = options.copy(skipIntro = it)
+                }
+                SettingsSwitch("Автопропуск концовки", "Пропускать титры или переходить к следующей серии",
+                    options.skipEnding, switches[2], switches[1], switches[3]) {
+                    options = options.copy(skipEnding = it)
+                }
+            }
+            SettingsSwitch("Продолжать с места остановки", "Использовать сохранение плеера при выборе «Смотреть»",
+                options.resume, switches[3], if (canSkip) switches[2] else switches[0], switches[4]) {
+                options = options.copy(resume = it)
+            }
+            SettingsGroup("История")
+            SettingsSwitch("Сохранять историю", "При отключении запись приостановится, а карточки исчезнут с главных экранов",
+                options.saveHistory, switches[4], switches[3], saveButton) {
+                options = options.copy(saveHistory = it)
+            }
+            var confirm by remember { mutableStateOf(false) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Action("Сохранить", Modifier.focusRequester(saveButton), primary = true, onClick = submit)
                 Action("Отмена", onClick = onCancel)
-                if (hasKey) Action("Удалить ключ") { onSave("", hints) }
+                if (history.items.isNotEmpty()) {
+                    Action(if (confirm) "Точно очистить?" else "Очистить историю",
+                        Modifier.onFocusChanged { if (!it.hasFocus) confirm = false }) {
+                        if (confirm) { saveButton.requestFocus(); history.clear(); confirm = false }
+                        else confirm = true
+                    }
+                }
+                if (hasKey) Action("Удалить ключ") { onSave("", options) }
             }
             Text("Данные о фильмах и сериалах предоставлены ПоискКино$site.",
                 color = Muted, fontSize = 14.sp)
@@ -132,18 +203,27 @@ private fun Settings(hasKey: Boolean, initialHints: Boolean, onCancel: () -> Uni
 }
 
 @Composable
-private fun HintSwitch(enabled: Boolean, saveButton: FocusRequester, onChange: (Boolean) -> Unit) {
+private fun SettingsGroup(label: String) {
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(label.uppercase(), color = Mint, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.weight(1f).height(.5.dp).background(White.copy(.12f)))
+    }
+}
+
+@Composable
+private fun SettingsSwitch(title: String, description: String, checked: Boolean,
+    focus: FocusRequester, above: FocusRequester, below: FocusRequester, onChange: (Boolean) -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val position by animateDpAsState(if (enabled) 22.dp else 3.dp, tween(150), label = "switch")
-    val track by animateColorAsState(if (enabled) Mint else Muted.copy(.5f), tween(150), label = "track")
-    Row(Modifier.fillMaxWidth().focusProperties { down = saveButton }.onFocusChanged { focused = it.isFocused }
-        .clip(Shape).background(Panel)
-        .border(if (focused) 3.dp else 1.dp, if (focused) Mint else White.copy(.12f), Shape)
-        .toggleable(enabled, role = Role.Switch, onValueChange = onChange)
-        .padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val position by animateDpAsState(if (checked) 22.dp else 3.dp, tween(150), label = "switch")
+    val track by animateColorAsState(if (checked) Mint else Muted.copy(.5f), tween(150), label = "track")
+    Row(Modifier.fillMaxWidth().focusRequester(focus).focusProperties { up = above; down = below }.onFocusChanged { focused = it.isFocused }
+        .background(White.copy(if (focused) .14f else 0f), Shape)
+        .toggleable(checked, role = Role.Switch, onValueChange = onChange)
+        .padding(horizontal = 18.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Показывать подсказки", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("Подсказки по управлению плеером с пульта", color = Muted, fontSize = 15.sp)
+            Text(title, color = White, fontSize = 18.sp, fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal)
+            Text(description, color = Muted, fontSize = 15.sp, fontWeight = FontWeight.Light)
         }
         Box(Modifier.size(46.dp, 27.dp).background(track, CircleShape)) {
             Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(position.roundToPx(), 3.dp.roundToPx()) }.size(21.dp).background(Night, CircleShape))

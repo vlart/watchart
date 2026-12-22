@@ -15,20 +15,20 @@ private enum class Mode(val hint: String) {
     Top("← →  Выбор меню      OK  Открыть      ↓  К управлению"),
     List("↑ ↓  Выбор пункта      OK  Применить      Назад  Отмена"),
     Bottom("← →  Выбор кнопки      OK  Выбрать      ↑  К меню"),
-    Skip("←  Отмена      OK  Пропустить заставку"),
+    Skip(""),
     Seek("← →  Перемотка      OK  Готово      ↑  К меню"),
     Settings("↑ ↓  Выбор пункта      OK  Выбрать      Назад  Закрыть")
 }
 
 private enum class Button { Play, Timeline, Previous, Next, Volume, Captions, Settings, Fullscreen }
 
-internal class PlayerFrame(context: Context) : FrameLayout(context) {
+internal class PlayerFrame @JvmOverloads constructor(context: Context, private val options: PlayerOptions = PlayerOptions()) : FrameLayout(context) {
     var onBack: () -> Unit = {}
     var series = false
     var window: Window? = null
     private val scale = resources.displayMetrics.density
     private var mode by mutableStateOf(Mode.Idle)
-    val hint get() = mode.hint
+    val hint get() = if (mode == Mode.Skip) "←  Отмена      OK  ${prompt?.kind?.title.orEmpty()}" else mode.hint
     val settingsOpen get() = mode == Mode.Settings
     private var field = 0
     private var button = 0
@@ -50,6 +50,8 @@ internal class PlayerFrame(context: Context) : FrameLayout(context) {
         if (playing && mode != Mode.List && mode != Mode.Settings && !pending) {
             mode = Mode.Idle
             removeCallbacks(checkSkip)
+            prompt = null
+            scheduleAuto()
             revealed = false
             removeCallbacks(keepVisible)
             mouse(MotionEvent.ACTION_HOVER_EXIT)
@@ -69,6 +71,7 @@ internal class PlayerFrame(context: Context) : FrameLayout(context) {
     }
 
     private fun refresh() {
+        scheduleAuto()
         scheduleSkipCheck()
         invalidate()
         removeCallbacks(hide)
@@ -93,6 +96,7 @@ internal class PlayerFrame(context: Context) : FrameLayout(context) {
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         if (hasWindowFocus) post(restoreInput)
+        scheduleAuto()
     }
 
     override fun onAttachedToWindow() {
@@ -177,6 +181,7 @@ internal class PlayerFrame(context: Context) : FrameLayout(context) {
 
     override fun onDetachedFromWindow() {
         mounted = false
+        stopAuto()
         skipRequest++
         removeCallbacks(checkSkip)
         viewTreeObserver.removeOnGlobalFocusChangeListener(focusChanged)
@@ -194,7 +199,7 @@ internal class PlayerFrame(context: Context) : FrameLayout(context) {
     }
 
     private fun selected() = when (mode) {
-        Mode.Skip -> skipBox
+        Mode.Skip -> prompt?.box
         Mode.Top -> fields.getOrNull(field)
         Mode.Bottom, Mode.Seek -> bottom.getOrNull(button)?.second
         else -> null
@@ -246,6 +251,13 @@ internal class PlayerFrame(context: Context) : FrameLayout(context) {
         }
     }
 
+    fun playbackChanged(active: Boolean) {
+        if (playing == active) return
+        playing = active
+        if (active) removeCallbacks(checkPlay)
+        refresh()
+    }
+
     private fun togglePlayback() {
         mode = Mode.Idle
         revealed = false
@@ -255,21 +267,67 @@ internal class PlayerFrame(context: Context) : FrameLayout(context) {
         if (playing) mouse(MotionEvent.ACTION_HOVER_EXIT) else wake()
     }
 
-    // Right selects the visible intro prompt. Recheck its bounds before OK
-    // because the site removes it as soon as the intro ends.
-    private var skipBox: RectF? = null
+    private var prompt by mutableStateOf<SkipPrompt?>(null)
     private var beforeSkip = Mode.Idle
     private var skipRequest = 0
+    private var autoRequest = 0
+    private var candidate: SkipPrompt? = null
+    private var handled: SkipKind? = null
+    private var misses = 0
+
+    private fun autoAllowed() = (options.skipIntro || options.skipEnding) && mounted &&
+        playing && mode == Mode.Idle && !pending && hasWindowFocus() && isShown &&
+        windowVisibility == VISIBLE && android.os.Build.VERSION.SDK_INT >= 26
+
+    private fun stopAuto() {
+        autoRequest++
+        removeCallbacks(autoCheck)
+        candidate = null
+    }
+
+    private fun scheduleAuto() {
+        stopAuto()
+        if (autoAllowed()) postDelayed(autoCheck, 850)
+    }
+
+    // Probe only during uninterrupted playback. A stable prompt is clicked
+    // once, then stays suppressed until it disappears or a new kind appears.
+    private val autoCheck = object : Runnable {
+        override fun run() {
+            if (!autoAllowed()) return
+            val request = autoRequest
+            PlayerBars.skipPrompt(this@PlayerFrame) { current ->
+                if (request != autoRequest || !autoAllowed()) return@skipPrompt
+                if (current == null) {
+                    if (++misses >= 2) handled = null
+                } else {
+                    misses = 0
+                    if (current.kind != handled && current.kind.enabled(options) && current.matches(candidate)) {
+                        handled = current.kind
+                        tap(current.box)
+                    }
+                }
+                candidate = current
+                if (request == autoRequest && autoAllowed()) {
+                    val confirm = current != null && current.kind != handled && current.kind.enabled(options)
+                    postDelayed(this, if (confirm) 350 else 900)
+                }
+            }
+        }
+    }
 
     private fun findSkip() {
         val request = ++skipRequest
         pending = true
-        PlayerBars.skipIntro(this) { box ->
-            if (!mounted || request != skipRequest) return@skipIntro
-            if (box != null) {
+        PlayerBars.skipPrompt(this) { target ->
+            if (!mounted || request != skipRequest) return@skipPrompt
+            if (target != null) {
+                // A manual selection, including cancellation, takes precedence.
+                handled = target.kind
+                misses = 0
                 beforeSkip = mode
+                prompt = target
                 mode = Mode.Skip
-                skipBox = box
                 revealed = true
             } else if (mode == Mode.Idle) {
                 press(KEYCODE_DPAD_RIGHT)
@@ -281,18 +339,17 @@ internal class PlayerFrame(context: Context) : FrameLayout(context) {
     private fun leaveSkip() {
         mode = beforeSkip
         revealed = mode != Mode.Idle
-        skipBox = null
+        prompt = null
     }
 
     private val checkSkip = Runnable {
         val request = ++skipRequest
-        PlayerBars.skipIntro(this) { box ->
-            if (!mounted || request != skipRequest || mode != Mode.Skip) return@skipIntro
-            if (box == null) {
+        PlayerBars.skipPrompt(this) { current ->
+            if (!mounted || request != skipRequest || mode != Mode.Skip) return@skipPrompt
+            if (current == null || !current.matches(prompt)) {
                 leaveSkip()
                 refresh()
             } else {
-                skipBox = box
                 scheduleSkipCheck()
             }
         }
@@ -306,12 +363,12 @@ internal class PlayerFrame(context: Context) : FrameLayout(context) {
     private fun confirmSkip() {
         val request = ++skipRequest
         pending = true
-        PlayerBars.skipIntro(this) { box ->
-            if (!mounted || request != skipRequest || mode != Mode.Skip) return@skipIntro
-            if (box != null && skipBox?.contains(box.centerX(), box.centerY()) == true) tap(box)
+        PlayerBars.skipPrompt(this) { current ->
+            if (!mounted || request != skipRequest || mode != Mode.Skip) return@skipPrompt
+            if (current != null && current.matches(prompt)) tap(current.box)
             mode = Mode.Idle
             revealed = false
-            skipBox = null
+            prompt = null
             finishTransition()
         }
     }
@@ -405,6 +462,7 @@ internal class PlayerFrame(context: Context) : FrameLayout(context) {
     }
 
     fun back() {
+        stopAuto()
         skipRequest++
         removeCallbacks(checkSkip)
         // OK may still be waiting for the row to become visible.
@@ -441,6 +499,14 @@ internal class PlayerFrame(context: Context) : FrameLayout(context) {
         }
         val ok = code == KEYCODE_DPAD_CENTER || code == KEYCODE_ENTER || code == KEYCODE_NUMPAD_ENTER
         if (!ok && code !in KEYCODE_DPAD_UP..KEYCODE_DPAD_RIGHT) {
+            if (event.action == ACTION_DOWN && event.repeatCount == 0) {
+                when (code) {
+                    KEYCODE_MEDIA_PLAY -> playing = true
+                    KEYCODE_MEDIA_PAUSE, KEYCODE_MEDIA_STOP -> playing = false
+                    KEYCODE_MEDIA_PLAY_PAUSE -> playing = !playing
+                }
+                scheduleAuto()
+            }
             focusPlayer()
             return super.dispatchKeyEvent(event)
         }
