@@ -34,6 +34,7 @@ data class Film(
     val genres: List<String> = emptyList(),
     val trailer: String? = null,
     val seasons: Map<Int, Int> = emptyMap(),
+    val imdbRating: Double? = null,
 ) {
     val problem: String? get() = when {
         id == null || id <= 0 -> "У этого результата нет корректного ID"
@@ -94,6 +95,7 @@ internal fun parseFilm(json: JSONObject): Film = with(json) {
         kind = kind(),
         year = optInt("year").takeIf { it in 1..9999 },
         rating = optJSONObject("rating")?.optDouble("kp")?.takeIf { it > 0 && it <= 10 },
+        imdbRating = optJSONObject("rating")?.optDouble("imdb")?.takeIf { it > 0 && it <= 10 },
         poster = poster?.https("url") ?: poster?.https("previewUrl"),
         thumb = poster?.https("previewUrl") ?: poster?.https("url"),
         backdrop = optJSONObject("backdrop")?.https("url"),
@@ -176,6 +178,7 @@ class PoiskKino(private val token: () -> String) : Catalog {
             },
             poster = full.poster ?: film.poster, backdrop = full.backdrop ?: film.backdrop,
             description = full.description ?: film.description,
+            imdbRating = full.imdbRating ?: film.imdbRating,
             rating = full.rating ?: film.rating, year = full.year ?: film.year,
             seasons = full.seasons.ifEmpty { film.seasons },
             genres = full.genres.ifEmpty { film.genres }

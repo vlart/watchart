@@ -24,6 +24,8 @@ private enum class Button { Play, Timeline, Previous, Next, Volume, Captions, Se
 
 internal class PlayerFrame @JvmOverloads constructor(context: Context, private val options: PlayerOptions = PlayerOptions()) : FrameLayout(context) {
     var onBack: () -> Unit = {}
+    var custom = false
+    fun panelToggle() = press(KEYCODE_SPACE)
     var series = false
     var window: Window? = null
     private val scale = resources.displayMetrics.density
@@ -109,7 +111,7 @@ internal class PlayerFrame @JvmOverloads constructor(context: Context, private v
     }
 
     private val initialFocus = Runnable {
-        if (mode == Mode.Idle && !playing) wake()
+        if (!custom && mode == Mode.Idle && !playing) wake()
     }
 
     // A source change can steal focus after the network request completes.
@@ -125,7 +127,7 @@ internal class PlayerFrame @JvmOverloads constructor(context: Context, private v
     }
 
     // Do not advance again while Chromium is fading out the previous focus.
-    private fun canClearFocus() = mounted && !pending && SystemClock.uptimeMillis() - lastFocusMove > 500 &&
+    private fun canClearFocus() = !custom && mounted && !pending && SystemClock.uptimeMillis() - lastFocusMove > 500 &&
         (mode == Mode.Top || mode == Mode.Idle && !playing || mode == Mode.Bottom)
 
     private fun clearPlayFocus() {
@@ -275,7 +277,7 @@ internal class PlayerFrame @JvmOverloads constructor(context: Context, private v
     private var handled: SkipKind? = null
     private var misses = 0
 
-    private fun autoAllowed() = (options.skipIntro || options.skipEnding) && mounted &&
+    private fun autoAllowed() = !custom && (options.skipIntro || options.skipEnding) && mounted &&
         playing && mode == Mode.Idle && !pending && hasWindowFocus() && isShown &&
         windowVisibility == VISIBLE && android.os.Build.VERSION.SDK_INT >= 26
 

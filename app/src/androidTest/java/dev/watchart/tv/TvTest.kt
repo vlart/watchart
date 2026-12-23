@@ -100,6 +100,8 @@ class TvTest {
         key(KeyEvent.KEYCODE_DPAD_DOWN)
         ui.onNodeWithText("Продолжать с места остановки").assertIsFocused().assertIsOn()
         key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Панель Watchart").assertIsFocused().assertIsOn()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
         ui.onNodeWithText("Сохранять историю").assertIsFocused().assertIsOn()
         key(KeyEvent.KEYCODE_DPAD_DOWN)
         ui.onNodeWithText("Сохранить").assertIsFocused()
@@ -564,19 +566,19 @@ class TvTest {
         ui.setContent {
             Watchart(model, fake, true, saveOptions = { saved = it }) { fail("API key changed") }
         }
-        ui.onNodeWithText("Автопропуск заставки").assertIsOff().performClick()
+        ui.onNodeWithText("Автопропуск заставки").assertIsOff().performScrollTo().performClick()
         ui.onNodeWithText("Автопропуск концовки").assertIsOff()
-        ui.onNodeWithText("Сохранить").performClick()
+        ui.onNodeWithText("Сохранить").performScrollTo().performClick()
         ui.runOnIdle {
             assertEquals(PlayerOptions(skipIntro = true), saved)
             model.settings = true
         }
         ui.onNodeWithText("Автопропуск заставки").assertIsOn()
-        ui.onNodeWithText("Автопропуск концовки").performClick()
-        ui.onNodeWithText("Отмена").performClick()
+        ui.onNodeWithText("Автопропуск концовки").performScrollTo().performClick()
+        ui.onNodeWithText("Отмена").performScrollTo().performClick()
         ui.runOnIdle { model.settings = true }
-        ui.onNodeWithText("Автопропуск концовки").assertIsOff().performClick()
-        ui.onNodeWithText("Сохранить").performClick()
+        ui.onNodeWithText("Автопропуск концовки").assertIsOff().performScrollTo().performClick()
+        ui.onNodeWithText("Сохранить").performScrollTo().performClick()
         ui.runOnIdle { assertEquals(PlayerOptions(skipIntro = true, skipEnding = true), saved) }
     }
 

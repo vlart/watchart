@@ -6,6 +6,7 @@
     const start = performance.now();
     const text = node => (node?.textContent || '').replace(/\s+/g, ' ').trim();
     const send = data => channel.postMessage(JSON.stringify(data));
+    const panel = /*panel*/null;
     let previous = '';
     let lastSent = 0;
 
@@ -44,6 +45,10 @@
     // Move keyboard focus only on a single request from the native player.
     // Android sends Enter only after the intended control confirms focus.
     channel.onmessage = ({data}) => {
+        if (panel && typeof data === 'string' && data.startsWith('panel:')) {
+            panel.command(data.slice(6));
+            return;
+        }
         if (performance.now() - start > 15000) return;
         const button = data === 'resume'
             ? document.querySelector('.time_save:not(.hidden) button.time_save__btn')
@@ -99,6 +104,7 @@
             season, episode, audio: audio.slice(0, 80), resume,
             controls: !!rail, next: !!next && !next.disabled
         };
+        panel?.update(player, media, data);
         const key = JSON.stringify(data);
         if (key !== previous || (target || age < 12000) || age - lastSent > 3000) {
             send(data);
@@ -113,7 +119,7 @@
     }
     function poll() {
         try { observe(); } finally {
-            setTimeout(poll, (target || performance.now() - start < 12000) ? 150 : 850);
+            setTimeout(poll, (target || performance.now() - start < 12000) ? 150 : panel?.active ? 350 : 850);
         }
     }
     poll();

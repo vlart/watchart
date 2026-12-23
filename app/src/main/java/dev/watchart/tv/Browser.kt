@@ -99,7 +99,8 @@ fun Browser(page: Page, close: () -> Unit, options: PlayerOptions = PlayerOption
         val playback = remember {
             val film = library?.card?.film
             val history = library?.history
-            Playback(page, history?.items?.find { it.film.id == film?.id }?.progress) { progress, force ->
+            Playback(page, history?.items?.find { it.film.id == film?.id }?.progress,
+                panel = if (options.customPanel && page.autoFullscreen) NativePanel(page.series) else null) { progress, force ->
                 if (film != null && history != null) history.record(film, progress, force)
             }
         }
@@ -216,7 +217,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
     }
     LaunchedEffect(manual, video, error) {
         if (manual || video != null || error != null) return@LaunchedEffect
-        delay(if (page.targetEpisode == null) 15000L else 30000L)
+        delay(if (page.targetEpisode == null && playback.panel == null) 15000L else 30000L)
         timedOut = true
     }
     LaunchedEffect(loaded, manual, video, error) {
@@ -227,14 +228,17 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
             // in the same document when Chromium attaches its fullscreen surface.
             kotlinx.coroutines.withTimeoutOrNull(5000) { playback.chooseEpisode() }
         } else playback.prepare(web)
+        playback.armPanel()
         repeat(if (page.targetEpisode == null) 2 else 4) {
             if (host.enteredFullscreen) return@LaunchedEffect
             web.playerFullscreen()
             delay(3500)
         }
     }
+    val panel = playback.panel
     val frame = remember(video) {
         video?.let { PlayerFrame(context, options).apply {
+            custom = panel?.active == true
             onBack = leave
             series = page.series
             window = (context as? android.app.Activity)?.window
@@ -244,7 +248,10 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
         playback.bind(frame)
         onDispose { playback.bind(null) }
     }
-    fun backPressed() = frame?.back() ?: leave()
+    fun backPressed() {
+        if (frame != null && panel?.active == true) panel.back(leave)
+        else frame?.back() ?: leave()
+    }
     BackHandler { backPressed() }
     DisposableEffect(web, owner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -338,7 +345,9 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
                 },
                 modifier = Modifier.fillMaxSize(), onRelease = { it.removeAllViews() }
             )
-            if (options.hints && frame.hint.isNotEmpty()) {
+            if (panel != null && panel.active) {
+                PanelView(panel, page.title, options, frame, leave)
+            } else if (options.hints && frame.hint.isNotEmpty()) {
                 Text(frame.hint, color = White, fontSize = 16.sp,
                     modifier = Modifier.align(if (frame.settingsOpen) Alignment.BottomStart else Alignment.BottomCenter)
                         .padding(start = if (frame.settingsOpen) 24.dp else 0.dp, bottom = 74.dp)
@@ -349,7 +358,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
         androidx.compose.animation.AnimatedVisibility(
             visible = !manual && video == null, enter = EnterTransition.None, exit = fadeOut(tween(180))
         ) {
-            PlayerCover(page, error, options.hints, retry, { manual = true }, leave)
+            PlayerCover(page, error, options.hints, panel != null, retry, { playback.restoreControls(); manual = true }, leave)
         }
     }
     LaunchedEffect(failure, manual, video, error) {

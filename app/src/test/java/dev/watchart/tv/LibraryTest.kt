@@ -23,6 +23,15 @@ class LibraryTest {
     @Before fun setup() = Dispatchers.setMain(UnconfinedTestDispatcher())
     @After fun tearDown() = Dispatchers.resetMain()
 
+    @Test fun imdbRatingIsIndependentOfKinopoisk() {
+        val film = parseFilm(JSONObject("""{"rating":{"imdb":8.2,"kp":7.3}}"""))
+        assertEquals(8.2, film.imdbRating)
+        assertEquals(7.3, film.rating)
+        for (value in listOf(null, 0, -1, 11, "unknown")) {
+            assertNull(parseFilm(JSONObject().put("rating", JSONObject().put("imdb", value))).imdbRating)
+        }
+    }
+
     @Test fun movieAndSeriesUseOnlyId() {
         assertEquals(BuildConfig.FILM_URL.replace("{id}", "507"), movie.watchUrl)
         val item = parseFilm(JSONObject("""{"id":76,"isSeries":true,"type":"anime"}"""))
