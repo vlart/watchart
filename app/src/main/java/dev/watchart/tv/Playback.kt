@@ -19,6 +19,7 @@ internal class Playback(
     private val previous: Progress?,
     private val viewer: String = BuildConfig.VIEWER_ORIGIN,
     private val player: String = BuildConfig.PLAYER_ORIGIN,
+    val panel: NativePanel? = null,
     private val save: (Progress, Boolean) -> Unit
 ) {
     private var enabled = false
@@ -47,13 +48,19 @@ internal class Playback(
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         val viewers = setOf(viewer, BuildConfig.ALTERNATE_VIEWER_ORIGIN).filter { it.isNotEmpty() }
         val origins = setOf(player)
-        val script = web.context.assets.open("playback.js").bufferedReader().use { it.readText() }
+        var script = web.context.assets.open("playback.js").bufferedReader().use { it.readText() }
+        if (panel != null) {
+            val code = web.context.assets.open("panel.js").bufferedReader().use { it.readText() }
+            script = script.replace("/*panel*/null", "($code)(send, text)")
+        }
         WebViewCompat.addWebMessageListener(web, "WatchartPlayback", origins) { view, message, source, main, reply ->
             if (!watching || main || origin(view.url) !in viewers || origin(source.toString()) != player) return@addWebMessageListener
             if (message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
-            val raw = message.data?.takeIf { it.length <= 1024 } ?: return@addWebMessageListener
+            val raw = message.data?.takeIf { it.length <= 16384 } ?: return@addWebMessageListener
             val data = runCatching { JSONObject(raw) }.getOrNull() ?: return@addWebMessageListener
-            if (data.has("confirmedEpisode")) {
+            if (data.has("panel")) {
+                if (controls === reply && arming) panel?.receive(data)
+            } else if (data.has("confirmedEpisode")) {
                 if (matchesTarget(data.optInt("confirmedSeason"), data.optInt("confirmedEpisode"))) confirmed = true
             } else if (data.has("focused")) {
                 if (!accepted && requested != null && data.optString("focused") == requested &&
@@ -87,6 +94,7 @@ internal class Playback(
         episode == page.targetEpisode && (page.targetSeason == 0 || season == page.targetSeason)
 
     private fun receive(data: JSONObject) {
+        if (panel?.active == true) panel.progress(data)
         ready = data.optBoolean("controls")
         offer = data.optBoolean("resume")
         nextAvailable = data.optBoolean("next")
@@ -115,6 +123,26 @@ internal class Playback(
             observed = progress
             save(progress, !playing || progress.ended)
         }
+    }
+
+    private var arming = false
+
+    suspend fun armPanel() {
+        if (!enabled || panel == null) return
+        arming = true
+        panel.send = { controls?.postMessage("panel:$it") }
+        repeat(80) {
+            if (panel.active) return
+            if (ready) panel.send("arm")
+            delay(100)
+        }
+        if (!panel.active) restoreControls()
+    }
+
+    fun restoreControls() {
+        arming = false
+        panel?.send?.invoke("off")
+        panel?.active = false
     }
 
     fun bind(player: PlayerFrame?) {

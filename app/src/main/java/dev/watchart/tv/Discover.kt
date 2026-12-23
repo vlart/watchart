@@ -306,14 +306,15 @@ fun Details(card: Card, model: Library, resume: Boolean) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(listOfNotNull(film.kind.label, film.year).joinToString("   ·   "), color = White,
                         fontSize = 16.sp, fontWeight = FontWeight.Light)
-                    film.rating?.let {
+                    for ((source, score) in listOf("КП" to film.rating, "IMDb" to film.imdbRating)) {
+                        if (score == null) continue
                         Spacer(Modifier.width(6.dp))
                         Icon(Icons.Default.Star, null, Modifier.size(16.dp), tint = Mint)
-                        Text(String.format(Locale.US, "%.1f", it), color = White, fontSize = 16.sp)
+                        Text(String.format(Locale.US, "%s %.1f", source, score), color = White, fontSize = 16.sp)
                     }
                 }
-                Text(film.description ?: "Описание пока недоступно", color = White, fontSize = 18.sp,
-                    fontWeight = FontWeight.Light, lineHeight = 27.sp)
+                Text(film.description ?: "Описание пока недоступно", color = White, fontSize = 16.sp,
+                    fontWeight = FontWeight.Light, lineHeight = 24.sp)
             }
             if (scroll.maxValue > 0) Text("↑ ↓  Прокрутка", Modifier.padding(top = 6.dp), color = Muted, fontSize = 14.sp)
             Spacer(Modifier.height(16.dp))

@@ -32,6 +32,7 @@ data class PlayerOptions(
     val skipIntro: Boolean = false,
     val skipEnding: Boolean = false,
     val resume: Boolean = true,
+    val customPanel: Boolean = true,
     val saveHistory: Boolean = true
 )
 
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             Watchart(library, catalog, prefs.contains("key"),
                 initialOptions = PlayerOptions(
+                    customPanel = preferences.getBoolean("customPanel", true),
                     hints = preferences.getBoolean("hints", true),
                     skipIntro = preferences.getBoolean("skipIntro", false),
                     skipEnding = preferences.getBoolean("skipEnding", false),
@@ -63,6 +65,7 @@ class MainActivity : ComponentActivity() {
                 ),
                 saveOptions = { options ->
                     preferences.edit {
+                        putBoolean("customPanel", options.customPanel)
                         putBoolean("hints", options.hints)
                         putBoolean("skipIntro", options.skipIntro)
                         putBoolean("skipEnding", options.skipEnding)
@@ -137,7 +140,7 @@ private fun Settings(hasKey: Boolean, initialOptions: PlayerOptions, history: Hi
     val site = BuildConfig.CATALOG_SITE.takeIf { it.isNotEmpty() }
         ?.let { " (${java.net.URI(it).host})" }.orEmpty()
     val saveButton = remember { FocusRequester() }
-    val switches = remember { List(5) { FocusRequester() } }
+    val switches = remember { List(6) { FocusRequester() } }
     val field = remember { FocusRequester() }
     var key by remember { mutableStateOf("") }
     var invalid by remember { mutableStateOf(false) }
@@ -174,12 +177,16 @@ private fun Settings(hasKey: Boolean, initialOptions: PlayerOptions, history: Hi
                 }
             }
             SettingsSwitch("Продолжать с места остановки", "Использовать сохранение плеера при выборе «Смотреть»",
-                options.resume, switches[3], if (canSkip) switches[2] else switches[0], switches[4]) {
+                options.resume, switches[3], if (canSkip) switches[2] else switches[0], switches[5]) {
                 options = options.copy(resume = it)
+            }
+            SettingsSwitch("Панель Watchart", "Выключите, чтобы вернуть стандартное управление",
+                options.customPanel, switches[5], switches[3], switches[4]) {
+                options = options.copy(customPanel = it)
             }
             SettingsGroup("История")
             SettingsSwitch("Сохранять историю", "При отключении запись приостановится, а карточки исчезнут с главных экранов",
-                options.saveHistory, switches[4], switches[3], saveButton) {
+                options.saveHistory, switches[4], switches[5], saveButton) {
                 options = options.copy(saveHistory = it)
             }
             var confirm by remember { mutableStateOf(false) }

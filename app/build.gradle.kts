@@ -61,8 +61,8 @@ android {
         applicationId = "dev.watchart.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 21
-        versionName = "1.13.1"
+        versionCode = 24
+        versionName = "1.14.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         appConfig.forEach { (name, value) ->
             buildConfigField("String", name, "\"$value\"")
