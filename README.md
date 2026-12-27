@@ -25,7 +25,7 @@ test -e .env || cp .env.example .env
 | `WATCHART_DETAILS_URL` | HTTPS title details URL template with an `{id}` placeholder. |
 | `WATCHART_FILM_URL`, `WATCHART_SERIES_URL` | Separate HTTPS viewing page templates with an `{id}` placeholder. |
 | `WATCHART_ALTERNATE_VIEWER_ORIGIN` | Optional second exact HTTPS origin when the viewer redirects to a different trusted domain. The embedded player origin must still match. |
-| `WATCHART_VIEWER_ORIGIN`, `WATCHART_PLAYER_ORIGIN` | Exact HTTPS origins of the final viewing page after redirects and the embedded player. Enter the scheme and host, with a port only if needed. Omit trailing slashes, paths and wildcards. Both values are required for watch history and resume. |
+| `WATCHART_VIEWER_ORIGIN`, `WATCHART_PLAYER_ORIGIN` | Exact HTTPS origins of the final viewing page after redirects and the embedded player. Enter the scheme and host, with a port only if needed. Omit trailing slashes, paths and wildcards. Both values are required for the WatchArt panel, watch history and resume. If the player changes domains, verify the new iframe origin, update `WATCHART_PLAYER_ORIGIN` in your local `.env` and rebuild the APK. |
 | `WATCHART_CATALOG_SITE`, `WATCHART_KEY_BOT` | Optional catalog website address and bot name, including `@`, for the settings screen. |
 | `WATCHART_TV`, `WATCHART_APK_SHA256` | Used only by the local [key transfer utility](tools/tv-key/README.md). |
 

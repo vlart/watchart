@@ -51,7 +51,7 @@ internal class Playback(
         var script = web.context.assets.open("playback.js").bufferedReader().use { it.readText() }
         if (panel != null) {
             val code = web.context.assets.open("panel.js").bufferedReader().use { it.readText() }
-            script = script.replace("/*panel*/null", "($code)(send, text)")
+            script = script.replace("/*panel*/null", "($code)(send, text, ${page.series})")
         }
         WebViewCompat.addWebMessageListener(web, "WatchartPlayback", origins) { view, message, source, main, reply ->
             if (!watching || main || origin(view.url) !in viewers || origin(source.toString()) != player) return@addWebMessageListener
@@ -59,7 +59,10 @@ internal class Playback(
             val raw = message.data?.takeIf { it.length <= 16384 } ?: return@addWebMessageListener
             val data = runCatching { JSONObject(raw) }.getOrNull() ?: return@addWebMessageListener
             if (data.has("panel")) {
-                if (controls === reply && arming) panel?.receive(data)
+                if (controls === reply && arming) {
+                    panel?.receive(data)
+                    if (data.optBoolean("translationStart") && view.hasWindowFocus()) frame?.panelToggle()
+                }
             } else if (data.has("confirmedEpisode")) {
                 if (matchesTarget(data.optInt("confirmedSeason"), data.optInt("confirmedEpisode"))) confirmed = true
             } else if (data.has("focused")) {
@@ -94,6 +97,7 @@ internal class Playback(
         episode == page.targetEpisode && (page.targetSeason == 0 || season == page.targetSeason)
 
     private fun receive(data: JSONObject) {
+        if (data.optBoolean("switchingTranslation")) return
         if (panel?.active == true) panel.progress(data)
         ready = data.optBoolean("controls")
         offer = data.optBoolean("resume")

@@ -46,8 +46,8 @@ internal fun PanelView(p: NativePanel, title: String, options: PlayerOptions, fr
             p.finishPreview()
         }
     }
-    LaunchedEffect(p.visible, p.playing, p.focus, p.choices, p.interaction) {
-        if (p.visible && p.playing && p.focus != Control.Timeline && p.choices == null) {
+    LaunchedEffect(p.visible, p.playing, p.focus, p.choices, p.interaction, p.switchingTranslation) {
+        if (p.visible && p.playing && !p.switchingTranslation && p.focus != Control.Timeline && p.choices == null) {
             delay(4000)
             p.hide()
         }
@@ -59,7 +59,21 @@ internal fun PanelView(p: NativePanel, title: String, options: PlayerOptions, fr
             if (frame.hasWindowFocus() && frame.isShown) p.send("skip:${skip.name}")
         }
     }
+    var showTranslationError by remember { mutableStateOf(false) }
+    LaunchedEffect(p.translationFailed) {
+        if (p.translationFailed > 0) {
+            showTranslationError = true
+            delay(4500)
+            showTranslationError = false
+        }
+    }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        if (p.switchingTranslation || showTranslationError) {
+            Text(if (p.switchingTranslation) "Переключаем перевод…" else "Не удалось восстановить позицию после смены перевода",
+                Modifier.align(Alignment.TopCenter).padding(top = 38.dp)
+                    .background(Night, CircleShape).padding(horizontal = 18.dp, vertical = 10.dp),
+                color = White, fontFamily = Manrope, fontSize = 16.sp)
+        }
         if (p.visible) {
             Box(Modifier.fillMaxWidth().height(230.dp).background(Brush.verticalGradient(
                 listOf(Color.Transparent, Color.Black.copy(.63f), Color.Black.copy(.94f)))))
@@ -94,7 +108,16 @@ internal fun PanelView(p: NativePanel, title: String, options: PlayerOptions, fr
                 .width(312.dp).background(Night.copy(.96f), RoundedCornerShape(18.dp)).padding(9.dp)) {
                 Text(p.focus.label, Modifier.padding(10.dp), fontFamily = Manrope, fontSize = 16.sp, color = Mint)
                 val first = (p.cursor - 3).coerceIn(0, (items.size - 7).coerceAtLeast(0))
-                if (items.isEmpty()) Text("Нет доступных вариантов", Modifier.padding(10.dp), color = White, fontSize = 15.sp)
+                if (items.isEmpty()) {
+                    val message = when {
+                        p.awaitingTracks && p.playing -> "Дорожки ещё загружаются"
+                        p.awaitingTracks -> "Запустите видео, чтобы проверить дорожки"
+                        p.focus == Control.Captions -> "В этом потоке нет субтитров"
+                        p.focus == Control.Audio -> "В этом потоке нет других аудиодорожек"
+                        else -> "Нет доступных вариантов"
+                    }
+                    Text(message, Modifier.padding(10.dp), color = White, fontSize = 15.sp)
+                }
                 for (i in first until minOf(items.size, first + 7)) {
                     val focused = p.cursor == i
                     Text((if (p.selected == i) "✓  " else "") + items[i], Modifier.fillMaxWidth()
