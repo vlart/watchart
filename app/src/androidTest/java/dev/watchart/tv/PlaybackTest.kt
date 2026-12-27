@@ -1,5 +1,7 @@
 package dev.watchart.tv
 
+import dev.watchart.poiskkino.*
+
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -21,7 +23,7 @@ class PlaybackTest {
         val viewer = "https://viewer.invalid"
         val player = "https://new.invalid"
         val found = mutableListOf<String>()
-        val monitor = Playback(Page("Test", viewer, true), null, viewer, "https://old.invalid",
+        val monitor = Playback(Page("Test", viewer, true, player = PoiskKinoPlugin.player), null, viewer, "https://old.invalid",
             suggest = { found.add(it) }) { _, _ -> }
         val top = """<style>body{margin:0}iframe{width:100vw;height:95vh;border:0}</style>
             <iframe style="display:none" src="https://advert.invalid/"></iframe>
@@ -60,7 +62,7 @@ class PlaybackTest {
         val viewer = "https://viewer.invalid"
         val player = "https://player.invalid"
         val last = Progress(if (completed) 996.0 else 120.0, 1000.0, 1, episode, "Test")
-        val page = Page("Test", viewer, true, series = true, resume = resume,
+        val page = Page("Test", viewer, true, series = true, resume = resume, player = PoiskKinoPlugin.player,
             targetSeason = if (target) 2 else null, targetEpisode = if (target) 3 else null)
         var observed: Progress? = null
         val monitor = Playback(page, last, viewer, player) { value, _ -> observed = value }

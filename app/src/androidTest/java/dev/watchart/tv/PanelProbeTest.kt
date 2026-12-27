@@ -1,5 +1,7 @@
 package dev.watchart.tv
 
+import dev.watchart.poiskkino.*
+
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -103,7 +105,7 @@ class PanelProbeTest {
                                 return WebResourceResponse("text/html", "utf-8", html.byteInputStream())
                             }
                         }
-                        playback = Playback(Page("Trial", url, true), null, viewers.first(), player) { _, _ -> }
+                        playback = Playback(Page("Trial", url, true, player = PoiskKinoPlugin.player), null, viewers.first(), player) { _, _ -> }
                         playback.attach(this)
                         WebViewCompat.addWebMessageListener(this, "WatchartPanelProbe", setOf(player)) { view, msg, source, main, proxy ->
                             val top = Uri.parse(view.url ?: return@addWebMessageListener)

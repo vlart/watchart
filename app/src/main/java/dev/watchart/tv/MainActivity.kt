@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 
+internal val installedPlugin: MediaPlugin = dev.watchart.poiskkino.PoiskKinoPlugin
+
 data class PlayerOptions(
     val hints: Boolean = true,
     val skipIntro: Boolean = false,
@@ -46,7 +48,7 @@ class MainActivity : ComponentActivity() {
         library.history.attach(getSharedPreferences("history", MODE_PRIVATE)) { items ->
             if (Build.VERSION.SDK_INT >= 26) HomePreview.enqueue(app, items)
         }
-        val catalog = PoiskKino { prefs.getString("key", null).orEmpty() }
+        val catalog = installedPlugin.catalog { prefs.getString("key", null).orEmpty() }
         val preferences = getSharedPreferences("interface", MODE_PRIVATE)
         if (Build.VERSION.SDK_INT >= 26 && savedInstanceState == null && intent.action == Intent.ACTION_VIEW) {
             library.history.continuing.firstOrNull { it.film.id?.let(HomePreview::link) == intent.data }?.let {
@@ -105,7 +107,9 @@ fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
             when {
                 page != null -> {
                     val context = androidx.compose.ui.platform.LocalContext.current
-                    val origins = remember { PlayerOrigins(context.getSharedPreferences("interface", 0)) }
+                    val origins = remember(page.player) {
+                        page.player?.let { PlayerOrigins(context.getSharedPreferences(it.originCache, 0), it.initialOrigin) }
+                    }
                     Browser(page, model::back, options, model, origins)
                 }
                 model.settings -> Settings(hasKey, options, model.history, onCancel = { pending = false; model.back() }) { newKey, updated ->
@@ -139,9 +143,9 @@ fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
 @Composable
 private fun Settings(hasKey: Boolean, initialOptions: PlayerOptions, history: History, onCancel: () -> Unit, onSave: (String?, PlayerOptions) -> Unit) {
     var options by remember { mutableStateOf(initialOptions) }
-    val keyHint = BuildConfig.KEY_BOT.takeIf { it.isNotEmpty() }
+    val keyHint = installedPlugin.keyBot.takeIf { it.isNotEmpty() }
         ?.let { " Получите его в Telegram у $it и введите здесь." }.orEmpty()
-    val site = BuildConfig.CATALOG_SITE.takeIf { it.isNotEmpty() }
+    val site = installedPlugin.catalogSite.takeIf { it.isNotEmpty() }
         ?.let { " (${java.net.URI(it).host})" }.orEmpty()
     val saveButton = remember { FocusRequester() }
     val switches = remember { List(6) { FocusRequester() } }
@@ -159,7 +163,7 @@ private fun Settings(hasKey: Boolean, initialOptions: PlayerOptions, history: Hi
             Text("Настройки", color = White, fontSize = 30.sp, fontWeight = FontWeight.Normal)
             SettingsGroup("Каталог")
             Text(if (hasKey) "Ключ уже сохранён. Для замены введи новый ключ."
-                 else "Для поиска нужен ключ ПоискКино.$keyHint",
+                 else "Для поиска нужен ключ ${installedPlugin.name}.$keyHint",
                 color = Muted, fontSize = 18.sp, lineHeight = 25.sp)
             Entry(key, "Ключ API", Modifier.fillMaxWidth().focusRequester(field), true, { key = it }, submit)
             if (invalid) Text("Введите ключ без пробелов", color = Mint, fontSize = 16.sp)
@@ -206,7 +210,7 @@ private fun Settings(hasKey: Boolean, initialOptions: PlayerOptions, history: Hi
                 }
                 if (hasKey) Action("Удалить ключ") { onSave("", options) }
             }
-            Text("Данные о фильмах и сериалах предоставлены ПоискКино$site.",
+            Text("Данные о фильмах и сериалах предоставлены ${installedPlugin.name}$site.",
                 color = Muted, fontSize = 14.sp)
         }
     }

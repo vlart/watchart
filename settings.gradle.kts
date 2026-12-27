@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Watchart"
 include(":app")
+include(":media", ":plugins:poiskkino")

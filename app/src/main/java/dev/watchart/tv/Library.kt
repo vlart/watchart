@@ -19,9 +19,9 @@ sealed interface Results {
 data class Card(val film: Film, val loading: Boolean, val error: String? = null)
 data class Page(val title: String, val url: String, val autoFullscreen: Boolean = false, val artwork: String? = null,
     val series: Boolean = false, val resume: Boolean = true,
-    val targetSeason: Int? = null, val targetEpisode: Int? = null)
+    val targetSeason: Int? = null, val targetEpisode: Int? = null, val player: WebPlayer? = null)
 
-class Library : ViewModel() {
+class Library(private val source: PlaybackSource = installedPlugin) : ViewModel() {
     internal val history = History()
     var historyOpen by mutableStateOf(false)
     var historyKey: String? = null
@@ -83,20 +83,24 @@ class Library : ViewModel() {
         watch(resume)
     }
 
-    fun watch(resume: Boolean = true) {
-        val selected = card ?: return
-        if (!selected.loading) selected.film.watchUrl?.let {
-            page = Page(selected.film.title, it, autoFullscreen = true,
-                artwork = selected.film.backdrop ?: selected.film.poster, series = selected.film.kind == Kind.Series, resume = resume)
-        }
-    }
+    fun watch(resume: Boolean = true) = play(resume, null)
 
-    internal fun playEpisode(key: EpisodeId) {
-        val film = card?.film ?: return
-        if (film.kind != Kind.Series || key.number <= 0) return
-        selectedEpisode = key
-        page = Page(film.title, film.watchUrl ?: return, true, film.backdrop ?: film.poster,
-            series = true, resume = false, targetSeason = key.season, targetEpisode = key.number)
+    internal fun playEpisode(key: EpisodeId) = play(false, key)
+
+    private fun play(resume: Boolean, episode: EpisodeId?) {
+        val selected = card ?: return
+        val film = selected.film
+        if (selected.loading || film.problem != null) return
+        if (episode != null && (film.kind != Kind.Series || episode.number <= 0)) return
+        val target = source.resolve(film, episode)
+        if (target == null) {
+            card = selected.copy(error = "Источник просмотра недоступен")
+            return
+        }
+        if (episode != null) selectedEpisode = episode
+        page = Page(film.title, target.url, autoFullscreen = target.player != null,
+            artwork = film.backdrop ?: film.poster, series = film.kind == Kind.Series, resume = resume,
+            targetSeason = episode?.season, targetEpisode = episode?.number, player = target.player)
     }
 
     fun trailer() {

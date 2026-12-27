@@ -17,8 +17,8 @@ import org.json.JSONObject
 internal class Playback(
     private val page: Page,
     private val previous: Progress?,
-    private val viewer: String = BuildConfig.VIEWER_ORIGIN,
-    private val player: String = BuildConfig.PLAYER_ORIGIN,
+    private val viewer: String = page.player?.viewer.orEmpty(),
+    private val player: String = page.player?.initialOrigin.orEmpty(),
     val panel: NativePanel? = null,
     private val suggest: ((String) -> Unit)? = null,
     private val save: (Progress, Boolean) -> Unit
@@ -44,11 +44,14 @@ internal class Playback(
     private var frame: PlayerFrame? = null
 
     fun attach(web: WebView) {
+        val bridge = page.player ?: return
         if (!page.autoFullscreen || !page.url.startsWith("https://") ||
             viewer.isEmpty() ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        val viewers = setOf(viewer, BuildConfig.ALTERNATE_VIEWER_ORIGIN).filterTo(mutableSetOf()) { it.isNotEmpty() }
+        val viewers = setOf(viewer, bridge.alternateViewer).filterTo(mutableSetOf()) { it.isNotEmpty() }
+        fun asset(name: String) = web.context.assets.open("${bridge.assetDirectory}/$name")
+            .bufferedReader().use { it.readText() }
         if (suggest != null) {
             WebViewCompat.addWebMessageListener(web, "WatchartDiscovery", viewers) { view, message, source, main, _ ->
                 if (watching && main && !ready && !started && origin(view.url) in viewers &&
@@ -57,14 +60,14 @@ internal class Playback(
                     playerOrigin(message.data.orEmpty())?.takeIf { it != player && it !in viewers }?.let(suggest)
                 }
             }
-            val probe = web.context.assets.open("player-discovery.js").bufferedReader().use { it.readText() }
+            val probe = asset("player-discovery.js")
             WebViewCompat.addDocumentStartJavaScript(web, probe, setOf("*"))
         }
         if (player.isEmpty()) return
         val origins = setOf(player)
-        var script = web.context.assets.open("playback.js").bufferedReader().use { it.readText() }
+        var script = asset("playback.js")
         if (panel != null) {
-            val code = web.context.assets.open("panel.js").bufferedReader().use { it.readText() }
+            val code = asset("panel.js")
             script = script.replace("/*panel*/null", "($code)(send, text, ${page.series})")
         }
         WebViewCompat.addWebMessageListener(web, "WatchartPlayback", origins) { view, message, source, main, reply ->

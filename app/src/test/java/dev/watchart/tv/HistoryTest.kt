@@ -1,5 +1,7 @@
 package dev.watchart.tv
 
+import dev.watchart.poiskkino.*
+
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test

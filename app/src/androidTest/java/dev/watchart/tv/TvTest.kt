@@ -1,5 +1,7 @@
 package dev.watchart.tv
 
+import dev.watchart.poiskkino.*
+
 import android.content.*
 import android.view.*
 import android.webkit.WebView
@@ -34,7 +36,7 @@ class TvTest {
     @Test fun automaticPlayerChange() {
         val id = InstrumentationRegistry.getArguments().getString("originMovieId")?.toLongOrNull()
         org.junit.Assume.assumeTrue(id != null && id > 0)
-        val page = Page("Проверка", requireNotNull(film.copy(id = id).watchUrl), true)
+        val page = Page("Проверка", requireNotNull(film.copy(id = id).watchUrl), true, player = PoiskKinoPlugin.player)
         val prefs = ui.activity.getSharedPreferences("testOrigins", 0)
         prefs.edit().clear().apply()
         val origins = PlayerOrigins(prefs, "https://old.invalid")
@@ -47,18 +49,18 @@ class TvTest {
     @Test fun hiddenPlayerCache() {
         val prefs = ui.activity.getSharedPreferences("testOrigins", 0)
         prefs.edit().clear().apply()
-        val origins = PlayerOrigins(prefs)
+        val origins = PlayerOrigins(prefs, BuildConfig.PLAYER_ORIGIN)
         val good = "https://good.invalid"
         val bad = "https://bad.invalid"
         origins.record(good, true)
         origins.record(bad, false, 1000)
-        val restored = PlayerOrigins(prefs)
+        val restored = PlayerOrigins(prefs, BuildConfig.PLAYER_ORIGIN)
         assertEquals(good, restored.current)
         assertFalse(restored.allowed(bad, 2000))
         assertTrue(restored.allowed(bad, 901000))
         restored.record(bad, true)
-        assertTrue(PlayerOrigins(prefs).allowed(bad, 2000))
-        assertEquals(bad, PlayerOrigins(prefs).current)
+        assertTrue(PlayerOrigins(prefs, BuildConfig.PLAYER_ORIGIN).allowed(bad, 2000))
+        assertEquals(bad, PlayerOrigins(prefs, BuildConfig.PLAYER_ORIGIN).current)
         ui.setContent { Watchart(Library().apply { settings = true }, fake, true) {} }
         ui.onNodeWithText("Адрес плеера").assertDoesNotExist()
     }

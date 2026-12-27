@@ -40,7 +40,6 @@ internal data class Progress(
     }
 }
 
-internal data class EpisodeId(val season: Int, val number: Int)
 internal data class EpisodeState(val progress: Progress?, val watched: Boolean, val updated: Long = 0)
 internal val Progress.episodeId get() = episode?.let { EpisodeId(season ?: 0, it) }
 
@@ -168,11 +167,12 @@ internal class History {
     }
 
     fun toggleWatched(film: Film) {
-        if (!enabled || film.id == null || film.problem != null) return
-        val previous = items.find { it.film.id == film.id }
+        val id = film.id ?: return
+        if (!enabled || film.problem != null) return
+        val previous = items.find { it.film.id == id }
         when {
             previous == null -> items = listOf(Watched(film, null, System.currentTimeMillis(), marked = true)) + items
-            previous.marked && previous.progress == null && previous.episodes.isEmpty() -> return remove(film.id)
+            previous.marked && previous.progress == null && previous.episodes.isEmpty() -> return remove(id)
             else -> items = items.map { if (it == previous) it.copy(marked = !it.marked) else it }
         }
         persist()

@@ -98,7 +98,7 @@ internal fun Browser(page: Page, close: () -> Unit, options: PlayerOptions = Pla
     var attempt by remember(page) { mutableIntStateOf(0) }
     var trial by remember(page) { mutableStateOf<String?>(null) }
     key(page, attempt) {
-        val player = trial ?: origins?.current ?: BuildConfig.PLAYER_ORIGIN
+        val player = trial ?: origins?.current ?: page.player?.initialOrigin.orEmpty()
         val playback = remember {
             val film = library?.card?.film
             val history = library?.history

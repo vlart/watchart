@@ -1,6 +1,7 @@
-package dev.watchart.tv
+package dev.watchart.poiskkino
 
-import java.io.IOException
+import dev.watchart.tv.*
+
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -10,41 +11,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 
-enum class Kind(val label: String, val template: String?) {
-    Movie("Фильм", BuildConfig.FILM_URL),
-    Series("Сериал", BuildConfig.SERIES_URL),
-    Unknown("Тип не указан", null)
-}
-
-internal fun searchUrl(query: String) =
+fun searchUrl(query: String) =
     BuildConfig.SEARCH_URL.replace("{query}", URLEncoder.encode(query, "UTF-8"))
 
-internal fun detailsUrl(id: Long) = BuildConfig.DETAILS_URL.replace("{id}", id.toString())
-
-data class Film(
-    val id: Long?,
-    val title: String,
-    val kind: Kind,
-    val year: Int? = null,
-    val rating: Double? = null,
-    val poster: String? = null,
-    val thumb: String? = null,
-    val backdrop: String? = null,
-    val description: String? = null,
-    val genres: List<String> = emptyList(),
-    val trailer: String? = null,
-    val seasons: Map<Int, Int> = emptyMap(),
-    val imdbRating: Double? = null,
-) {
-    val problem: String? get() = when {
-        id == null || id <= 0 -> "У этого результата нет корректного ID"
-        kind == Kind.Unknown -> "Неизвестно, фильм это или сериал"
-        else -> null
-    }
-
-    val watchUrl: String? get() =
-        if (problem != null) null else kind.template?.replace("{id}", id.toString())
-}
+fun detailsUrl(id: Long) = BuildConfig.DETAILS_URL.replace("{id}", id.toString())
 
 private fun JSONObject.text(key: String) =
     (opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
@@ -69,19 +39,7 @@ private fun JSONObject.kind(): Kind {
     }
 }
 
-internal fun JSONObject.seasonSizes(): Map<Int, Int> {
-    val list = optJSONArray("seasonsInfo") ?: return emptyMap()
-    return buildMap {
-        for (i in 0 until list.length()) {
-            val season = list.optJSONObject(i) ?: continue
-            val number = season.optInt("number")
-            val count = season.optInt("episodesCount")
-            if (number in 1..10000 && count in 1..100000) put(number, count)
-        }
-    }
-}
-
-internal fun parseFilm(json: JSONObject): Film = with(json) {
+fun parseFilm(json: JSONObject): Film = with(json) {
     val poster = optJSONObject("poster")
     val genres = optJSONArray("genres")
     val videos = optJSONObject("videos")?.optJSONArray("trailers")
@@ -105,20 +63,12 @@ internal fun parseFilm(json: JSONObject): Film = with(json) {
     )
 }
 
-internal fun parseSearch(json: JSONObject): List<Film> {
+fun parseSearch(json: JSONObject): List<Film> {
     val docs = json.getJSONArray("docs")
     return List(docs.length()) { parseFilm(docs.getJSONObject(it)) }
 }
 
-interface Catalog {
-    suspend fun search(query: String): List<Film>
-    suspend fun details(film: Film): Film
-    suspend fun seasons(film: Film): Map<Int, Int> = details(film).seasons
-}
-
-class CatalogFailure(val reason: String) : IOException()
-
-class PoiskKino(private val token: () -> String) : Catalog {
+internal class PoiskKino(private val token: () -> String) : Catalog {
     private suspend fun <T> request(address: String, decode: (JSONObject) -> T): T =
         withContext(Dispatchers.IO) {
             val url = URL(address)
