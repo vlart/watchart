@@ -92,26 +92,42 @@ private fun WebView.playerFullscreen() {
 }
 
 @Composable
-fun Browser(page: Page, close: () -> Unit, options: PlayerOptions = PlayerOptions(),
-    library: Library? = null, open: (Context, String) -> String? = ::openExternal) {
+internal fun Browser(page: Page, close: () -> Unit, options: PlayerOptions = PlayerOptions(),
+    library: Library? = null, origins: PlayerOrigins? = null,
+    open: (Context, String) -> String? = ::openExternal) {
     var attempt by remember(page) { mutableIntStateOf(0) }
+    var trial by remember(page) { mutableStateOf<String?>(null) }
     key(page, attempt) {
+        val player = trial ?: origins?.current ?: BuildConfig.PLAYER_ORIGIN
         val playback = remember {
             val film = library?.card?.film
             val history = library?.history
             Playback(page, history?.items?.find { it.film.id == film?.id }?.progress,
+                player = player,
+                suggest = if (origins == null || trial != null) null else { address ->
+                    // A document-start script requires a new WebView. Only retry once per launch.
+                    if (trial == null && origins.allowed(address)) {
+                        trial = address
+                        attempt++
+                    }
+                },
                 panel = if (options.customPanel && page.autoFullscreen) NativePanel(page.series) else null) { progress, force ->
                 if (film != null && history != null) history.record(film, progress, force)
             }
         }
-        BrowserSession(page, close, options, playback, open) { attempt++ }
+        BrowserSession(page, close, options, playback, open, testing = trial != null, onResult = { connected ->
+            if (trial == player) origins?.record(player, connected)
+        }) {
+            trial = null
+            attempt++
+        }
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions, playback: Playback,
-    open: (Context, String) -> String?, retry: () -> Unit) {
+    open: (Context, String) -> String?, testing: Boolean, onResult: (Boolean) -> Unit, retry: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val leave = remember {
@@ -214,6 +230,18 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
         failure -> "Не удалось загрузить страницу"
         timedOut -> "Плеер не перешёл в полноэкранный режим"
         else -> null
+    }
+    LaunchedEffect(video, error, manual) {
+        if (!testing || manual) return@LaunchedEffect
+        if (error != null) onResult(false)
+        else if (video != null) {
+            if (playback.panel?.active == false) playback.armPanel()
+            val connected = kotlinx.coroutines.withTimeoutOrNull(8000) {
+                while (!playback.ready || playback.panel?.active == false) delay(100)
+                true
+            }
+            onResult(connected == true)
+        }
     }
     LaunchedEffect(manual, video, error) {
         if (manual || video != null || error != null) return@LaunchedEffect

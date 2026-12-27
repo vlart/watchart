@@ -28,6 +28,7 @@ internal fun PanelView(p: NativePanel, title: String, options: PlayerOptions, fr
     // Capture remote keys before Chromium, even if it moves focus to a child view.
     val window = frame.window
     DisposableEffect(window, frame) {
+        frame.custom = true
         val base = window?.callback
         val handler = if (base == null) null else object : Window.Callback by base {
             override fun dispatchKeyEvent(event: KeyEvent) =
