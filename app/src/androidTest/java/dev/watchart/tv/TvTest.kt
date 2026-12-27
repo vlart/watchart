@@ -33,6 +33,31 @@ class TvTest {
         ui.waitForIdle()
     }
 
+    // Opt-in real player check. The catalog and user history are never accessed.
+    @Test fun pluginEpisodePlayback() {
+        val id = InstrumentationRegistry.getArguments().getString("pluginSeriesId")?.toLongOrNull()
+        org.junit.Assume.assumeTrue(id != null && id > 0)
+        val model = Library()
+        val series = film.copy(id = id, title = "WatchArt Lab", kind = Kind.Series)
+        ui.runOnIdle {
+            model.select(series, fake)
+            model.playEpisode(EpisodeId(3, 6))
+        }
+        ui.setContent { Watchart(model, fake, true) {} }
+        ui.waitUntil(45000) {
+            ui.onAllNodesWithText("Сезон 3  ·  Серия 6").fetchSemanticsNodes().isNotEmpty()
+        }
+        if (ui.onAllNodesWithContentDescription("Воспроизвести").fetchSemanticsNodes().isNotEmpty()) {
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+        }
+        fun position() = ui.runOnIdle {
+            model.history.items.firstOrNull()?.progress?.takeIf { it.episodeId == EpisodeId(3, 6) }?.position
+        }
+        ui.waitUntil(45000) { position() != null }
+        val first = requireNotNull(position())
+        ui.waitUntil(25000) { (position() ?: 0.0) >= first + 2.0 }
+    }
+
     @Test fun automaticPlayerChange() {
         val id = InstrumentationRegistry.getArguments().getString("originMovieId")?.toLongOrNull()
         org.junit.Assume.assumeTrue(id != null && id > 0)
