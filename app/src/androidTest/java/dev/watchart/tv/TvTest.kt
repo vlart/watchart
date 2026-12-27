@@ -5,6 +5,9 @@ import android.view.*
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -146,6 +149,37 @@ class TvTest {
         ui.onNodeWithText("Удалить ключ").performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun removalHintsFollowSettings() {
+        val model = Library()
+        model.history.record(film, Progress(60.0, 1500.0, null, null, ""), true)
+        ui.setContent { Watchart(model, fake, true) {} }
+        fun checkHints(visible: Boolean) {
+            ui.onNodeWithText(film.title).requestFocus()
+            val home = ui.onNodeWithText("Удерживайте OK 1 секунду, чтобы убрать")
+            if (visible) home.assertIsDisplayed() else home.assertDoesNotExist()
+            ui.runOnIdle { model.historyOpen = true }
+            ui.onNodeWithText("История просмотров").assertIsDisplayed()
+            val history = ui.onNodeWithText("Удерживайте OK 1 секунду, чтобы удалить")
+            if (visible) history.assertIsDisplayed() else history.assertDoesNotExist()
+            key(KeyEvent.KEYCODE_BACK)
+        }
+        checkHints(true)
+        for (enabled in listOf(false, true)) {
+            ui.onNodeWithText("История").assertIsFocused()
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            ui.onNodeWithText("Настройки").assertIsDisplayed()
+            key(KeyEvent.KEYCODE_DPAD_DOWN)
+            val toggle = ui.onNodeWithText("Показывать подсказки").assertIsFocused()
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            if (enabled) toggle.assertIsOn() else toggle.assertIsOff()
+            ui.onNodeWithText("Сохранить").performScrollTo().requestFocus().assertIsFocused()
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            ui.onNodeWithText("Продолжить просмотр").assertIsDisplayed()
+            checkHints(enabled)
+        }
+    }
+
     @Test fun compactHistoryAndWatchedToggle() {
         val model = Library().apply { historyOpen = true }
         for (i in 1..5) {
@@ -250,10 +284,129 @@ class TvTest {
         ui.onNodeWithText("История").assertIsFocused()
         key(KeyEvent.KEYCODE_DPAD_RIGHT)
         key(KeyEvent.KEYCODE_DPAD_CENTER)
-        ui.onNodeWithText("Очистить историю").performClick()
+        ui.onNodeWithText("Очистить историю").performScrollTo().requestFocus()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
         ui.runOnIdle { assertEquals(2, model.history.items.size) }
-        ui.onNodeWithText("Точно очистить?").performClick()
+        ui.onNodeWithText("Точно очистить?").assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
         ui.runOnIdle { assertTrue(model.history.items.isEmpty()) }
+    }
+
+    @Test fun holdToHideFromContinue() {
+        val model = Library()
+        val movie = Progress(61.0, 1500.0, null, null, "")
+        model.history.record(film, movie, true)
+        model.history.record(film.copy(id = 8, title = "Север", kind = Kind.Series),
+            movie.copy(season = 1, episode = 2), true)
+        ui.setContent { Watchart(model, fake, true) {} }
+        fun hold() {
+            val start = android.os.SystemClock.uptimeMillis()
+            val ok = KeyEvent.KEYCODE_DPAD_CENTER
+            inst.sendKeySync(KeyEvent(start, start, KeyEvent.ACTION_DOWN, ok, 0))
+            try {
+                ui.waitUntil(2600) {
+                    ui.onAllNodesWithText("Убрать из «Продолжить просмотр»?").fetchSemanticsNodes().isNotEmpty()
+                }
+            } finally {
+                inst.sendKeySync(KeyEvent(start, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, ok, 0))
+            }
+            ui.onNodeWithText("Отмена").assertIsFocused()
+        }
+        ui.onNodeWithText("Север").requestFocus()
+        hold()
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText("Север").assertIsFocused()
+        hold()
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        hold()
+        ui.onNodeWithText("Убрать").performClick()
+        ui.onNodeWithText("Продолжить просмотр").assertDoesNotExist()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNode(hasSetTextAction()).assertIsFocused()
+        ui.runOnIdle { assertEquals(2, historyEntries(model.history.items).size) }
+    }
+
+    private fun descriptionLayout(text: String): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        ui.onNodeWithText(text, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single()
+    }
+
+    @Test fun fiveLinesNeedNoExtraFocus() {
+        val text = (1..5).joinToString("\n") { "Строка $it" }
+        ui.setContent { Details(Card(film.copy(description = text), false), Library(), true, true) }
+        assertFalse(descriptionLayout(text).isLineEllipsized(4))
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        ui.onNodeWithText("Смотреть").assertIsFocused()
+    }
+
+    @Test fun expandDescriptionWithRemote() {
+        val text = (1..6).joinToString("\n") { "Строка $it" }
+        ui.setContent { Details(Card(film.copy(description = text), false), Library(), true, true) }
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        ui.onNodeWithText(text).assertIsFocused()
+        assertTrue(descriptionLayout(text).isLineEllipsized(4))
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(6, descriptionLayout(text).lineCount)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Смотреть").assertIsFocused()
+        assertTrue(descriptionLayout(text).isLineEllipsized(4))
+    }
+
+    @Test fun scrollInsideSeriesDescription() {
+        val text = (1..40).joinToString("\n") { "Строка $it" }
+        val model = Library()
+        val card = Card(film.copy(kind = Kind.Series, description = text), false)
+        ui.setContent { Details(card, model, true, false) }
+        val button = ui.onNodeWithText("Смотреть")
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText(text).assertIsFocused()
+        assertEquals(40, descriptionLayout(text).lineCount)
+        fun offset() = ui.onNodeWithText(text, useUnmergedTree = true)
+            .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        assertEquals(0f, offset(), 0f)
+        val y = button.fetchSemanticsNode().boundsInRoot.top
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertTrue(offset() > 0f)
+        assertEquals(y, button.fetchSemanticsNode().boundsInRoot.top, 1f)
+        key(KeyEvent.KEYCODE_BACK)
+        assertTrue(descriptionLayout(text).isLineEllipsized(4))
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(0f, offset(), 0f)
+    }
+
+    @Test fun openRecentBeforeDetailsLoad() {
+        val model = Library()
+        val series = film.copy(kind = Kind.Series, title = "Сериал", id = 55)
+        val description = "Описание из каталога. ".repeat(48)
+        val catalog = object : Catalog by fake {
+            override suspend fun details(film: Film): Film {
+                kotlinx.coroutines.delay(500)
+                return film.copy(description = description, genres = listOf("Драма", "Комедия"),
+                    rating = 8.5, imdbRating = 8.1, trailer = "https://example.invalid/trailer")
+            }
+        }
+        for (title in listOf(film, series)) {
+            model.history.record(title.copy(genres = emptyList(), rating = null),
+                Progress(61.0, 1500.0, 1, 2, "Дубляж"), true)
+        }
+        ui.setContent { Watchart(model, catalog, true) {} }
+        for (title in listOf(series, film)) {
+            ui.onNodeWithText(title.title).requestFocus()
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            ui.waitUntil(4000) { ui.onAllNodesWithText(description).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Продолжить").assertIsFocused()
+            key(KeyEvent.KEYCODE_DPAD_UP)
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertTrue(descriptionLayout(description).lineCount > 5)
+            key(KeyEvent.KEYCODE_BACK)
+            key(KeyEvent.KEYCODE_BACK)
+            ui.onNodeWithText(title.title).assertIsFocused()
+        }
     }
 
     @Test fun historyAndStartOver() {
@@ -271,9 +424,11 @@ class TvTest {
         key(KeyEvent.KEYCODE_BACK)
         ui.onNodeWithText(film.title).assertIsFocused()
         key(KeyEvent.KEYCODE_DPAD_CENTER)
-        ui.onNodeWithContentDescription("Убрать из истории").performClick()
-        ui.onNodeWithText("Удалить").performClick()
-        ui.onNodeWithText("Смотреть").assertIsFocused()
+        ui.onNodeWithContentDescription("Убрать из «Продолжить просмотр»").performClick()
+        ui.onNodeWithText("Убрать").performClick()
+        ui.onNodeWithText("Продолжить").assertIsFocused()
+        ui.onNodeWithContentDescription("Убрать из «Продолжить просмотр»").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(progress, model.history.items.single().progress) }
         key(KeyEvent.KEYCODE_BACK)
         ui.onNodeWithText("Продолжить просмотр").assertDoesNotExist()
     }

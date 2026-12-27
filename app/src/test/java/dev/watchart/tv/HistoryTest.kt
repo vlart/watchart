@@ -8,6 +8,43 @@ class HistoryTest {
     private val film = Film(7, "Example", Kind.Series, 1990)
     private val progress = Progress(951.293465, 2799.15, 1, 2, "Original")
 
+    @Test fun removalBarWaitsBeforeFilling() {
+        assertEquals(0f, holdFraction(0), 0f)
+        assertEquals(0f, holdFraction(150), 0f)
+        assertEquals(.5f, holdFraction(575), 0f)
+        assertTrue(holdFraction(999) < 1f)
+        assertEquals(1f, holdFraction(1000), 0f)
+        assertEquals(1f, holdFraction(1200), 0f)
+    }
+
+    @Test fun hidingSeriesPreservesEveryEpisodeAcrossRestart() {
+        val history = History()
+        history.record(film, progress.copy(episode = 1, ended = true), true, 100)
+        history.record(film, progress, true, 200)
+        val before = history.items.single()
+        history.hideFromContinue(7)
+        val restored = History().apply { restore(history.encode()) }
+        assertEquals(before.copy(hiddenFromContinue = true), restored.items.single())
+        assertEquals(2, historyEntries(restored.items).size)
+        assertTrue(restored.continuing.isEmpty())
+        assertTrue(previewPlan(restored.items, emptyList()).cards.isEmpty())
+        restored.record(film, progress.copy(position = 990.0), false, 300)
+        assertEquals(2, restored.continuing.single().episodes.size)
+    }
+
+    @Test fun hiddenMovieCanStillBeRemovedFromHistory() {
+        val history = History()
+        history.record(film.copy(kind = Kind.Movie), progress.copy(episode = null, season = null), true)
+        history.hideFromContinue(7)
+        history.enable(false)
+        history.enable(true)
+        assertTrue(history.continuing.isEmpty())
+        val entry = historyEntries(history.items).single()
+        assertFalse(entry.done)
+        history.removeEntry(entry)
+        assertTrue(history.items.isEmpty())
+    }
+
     @Test fun manualMarkPreservesResumeAndEpisodeState() {
         val history = History()
         history.record(film, progress, true)

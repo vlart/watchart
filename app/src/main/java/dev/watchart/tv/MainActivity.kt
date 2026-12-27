@@ -128,9 +128,9 @@ fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
                         targetState = true
                     } },
                     enter = fadeIn(tween(190)) + slideInHorizontally(tween(190)) { it / 45 }
-                ) { Details(card, model, options.resume) }
-                model.historyOpen -> HistoryScreen(model, catalog)
-                else -> Discover(model, catalog, hasKey, search)
+                ) { Details(card, model, options.resume, options.hints) }
+                model.historyOpen -> HistoryScreen(model, catalog, options.hints)
+                else -> Discover(model, catalog, hasKey, options.hints, search)
             }
         }
     }
@@ -165,7 +165,7 @@ private fun Settings(hasKey: Boolean, initialOptions: PlayerOptions, history: Hi
             if (invalid) Text("Введите ключ без пробелов", color = Mint, fontSize = 16.sp)
             val canSkip = android.os.Build.VERSION.SDK_INT >= 26
             SettingsGroup("Интерфейс")
-            SettingsSwitch("Показывать подсказки", "Управление плеером с пульта", options.hints,
+            SettingsSwitch("Показывать подсказки", "Подсказки на главном экране, в истории и плеере", options.hints,
                 switches[0], field, if (canSkip) switches[1] else switches[3]) {
                 options = options.copy(hints = it)
             }

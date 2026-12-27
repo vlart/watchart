@@ -38,7 +38,7 @@ private val suggestions = listOf(
 )
 
 @Composable
-fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, search: () -> Unit) {
+fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, search: () -> Unit) {
     val field = remember { FocusRequester() }
     val settings = remember { FocusRequester() }
     val historyButton = remember { FocusRequester() }
@@ -92,7 +92,7 @@ fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, search: () -> Un
             Action("Найти", primary = true, onClick = search)
         }
         Spacer(Modifier.height(if (recent) 15.dp else if (home) 34.dp else 22.dp))
-        if (recent) RecentRow(model, catalog, field) { artwork = it.artwork }
+        if (recent) RecentRow(model, catalog, field, hints) { artwork = it.artwork }
         when {
             home || films.isNotEmpty() -> {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 44.dp),
@@ -181,18 +181,34 @@ fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, search: () -> Un
 }
 
 @Composable
-private fun RecentRow(model: Library, catalog: Catalog, field: FocusRequester, preview: (Film) -> Unit) {
+private fun RecentRow(model: Library, catalog: Catalog, field: FocusRequester, hints: Boolean, preview: (Film) -> Unit) {
     val items = model.history.continuing
     val start = items.indexOfFirst { it.film.id == model.recentId }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = start.coerceAtLeast(0))
     var restore by remember { mutableStateOf(start >= 0 && !model.returnToHistoryButton) }
-    Text("Продолжить просмотр", Modifier.padding(start = 44.dp), fontSize = 21.sp,
-        color = White, fontWeight = FontWeight.Normal)
-    LazyRow(state = list, contentPadding = PaddingValues(horizontal = 44.dp, vertical = 11.dp),
+    var removing by remember { mutableStateOf<Watched?>(null) }
+    removing?.let { item ->
+        RemoveDialog(item, { removing = null }, fromContinue = true) {
+            val index = items.indexOf(item)
+            model.history.hideFromContinue(requireNotNull(item.film.id))
+            removing = null
+            val remaining = model.history.continuing
+            model.recentId = (remaining.getOrNull(index) ?: remaining.lastOrNull())?.film?.id
+            if (remaining.isEmpty()) field.requestFocus() else restore = true
+        }
+    }
+    var rowFocused by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Продолжить просмотр", Modifier.weight(1f), fontSize = 21.sp,
+            color = White, fontWeight = FontWeight.Normal)
+        if (hints && rowFocused) Text("Удерживайте OK 1 секунду, чтобы убрать", color = Muted, fontSize = 15.sp)
+    }
+    LazyRow(modifier = Modifier.onFocusChanged { rowFocused = it.hasFocus }.focusGroup(),
+        state = list, contentPadding = PaddingValues(horizontal = 44.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         items(items.size, key = { items[it].film.id!! }) { i ->
             val focus = remember { FocusRequester() }
-            HistoryCard(items[i], focus, field, preview) {
+            HistoryCard(items[i], focus, field, preview, { removing = items[i] }) {
                 model.recentId = items[i].film.id
                 model.select(items[i].film, catalog)
             }
@@ -203,7 +219,7 @@ private fun RecentRow(model: Library, catalog: Catalog, field: FocusRequester, p
 
 @Composable
 private fun HistoryCard(item: Watched, focus: FocusRequester, above: FocusRequester?,
-    preview: (Film) -> Unit, select: () -> Unit) {
+    preview: (Film) -> Unit, remove: () -> Unit, select: () -> Unit) {
     val film = item.film
     val progress = item.progress ?: return
     var active by remember { mutableStateOf(false) }
@@ -215,7 +231,7 @@ private fun HistoryCard(item: Watched, focus: FocusRequester, above: FocusReques
         }
         .clip(Shape).background(Panel)
         .then(if (active) Modifier.border(1.5.dp, White, Shape) else Modifier)
-        .clickable(onClick = select)) {
+        .holdToRemove(select, remove)) {
         if (film.backdrop != null) AsyncImage(film.backdrop, null, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop, alpha = .34f)
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Night.copy(.25f), Night.copy(.94f)))))
@@ -266,7 +282,7 @@ private fun Poster(url: String?, rating: Double?, id: Long?) {
 }
 
 @Composable
-fun Details(card: Card, model: Library, resume: Boolean) {
+fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean) {
     val film = card.film
     val seasons = remember { FocusRequester() }
     val item = model.history.items.find { it.film.id == film.id }
@@ -275,10 +291,10 @@ fun Details(card: Card, model: Library, resume: Boolean) {
     var deleting by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     Box(Modifier.fillMaxSize().background(Night)) {
-        if (deleting && item != null) RemoveHistoryDialog(item, { deleting = false }) {
+        if (deleting && item != null) RemoveDialog(item, { deleting = false }, fromContinue = true) {
             deleting = false
             focus.requestFocus()
-            film.id?.let(model.history::remove)
+            film.id?.let(model.history::hideFromContinue)
         }
         if (film.backdrop != null) AsyncImage(film.backdrop, null, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop)
@@ -289,9 +305,14 @@ fun Details(card: Card, model: Library, resume: Boolean) {
             .background(Brush.verticalGradient(.45f to Night.copy(.08f), .88f to Night.copy(.88f), 1f to Night)))
         Column(Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = 34.dp),
             verticalArrangement = Arrangement.Bottom) {
-            val scroll = rememberScrollState()
+            val description = film.description ?: "Описание пока недоступно"
+            var overflow by remember(description) { mutableStateOf(false) }
+            var focused by remember(description) { mutableStateOf(false) }
+            var expanded by remember(description) { mutableStateOf(false) }
+            val scroll = remember(description, expanded) { ScrollState(0) }
             val scope = rememberCoroutineScope()
-            Column(Modifier.fillMaxWidth(.65f).weight(1f, fill = false).verticalScroll(scroll),
+            androidx.activity.compose.BackHandler(expanded) { expanded = false }
+            Column(Modifier.fillMaxWidth(.65f).weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (film.genres.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -313,10 +334,31 @@ fun Details(card: Card, model: Library, resume: Boolean) {
                         Text(String.format(Locale.US, "%s %.1f", source, score), color = White, fontSize = 16.sp)
                     }
                 }
-                Text(film.description ?: "Описание пока недоступно", color = White, fontSize = 16.sp,
-                    fontWeight = FontWeight.Light, lineHeight = 24.sp)
+                Box(Modifier.weight(1f, fill = false).fillMaxWidth()
+                    .focusProperties { down = focus }
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (!focused) expanded = false
+                    }
+                    .onPreviewKeyEvent { event ->
+                        if (!expanded || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val direction = when {
+                            event.key == Key.DirectionUp && scroll.canScrollBackward -> -1
+                            event.key == Key.DirectionDown && scroll.canScrollForward -> 1
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        scope.launch { scroll.animateScrollTo(scroll.value + direction * scroll.viewportSize / 2, tween(140)) }
+                        true
+                    }
+                    .then(if (focused) Modifier.background(White.copy(.09f), Shape).border(1.dp, Mint, Shape) else Modifier)
+                    .then(if (overflow) Modifier.clickable { expanded = !expanded } else Modifier)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text(description, if (expanded) Modifier.verticalScroll(scroll) else Modifier,
+                        color = White, fontSize = 16.sp, fontWeight = FontWeight.Light, lineHeight = 24.sp,
+                        maxLines = if (expanded) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow || it.isLineEllipsized(it.lineCount - 1) })
+                }
             }
-            if (scroll.maxValue > 0) Text("↑ ↓  Прокрутка", Modifier.padding(top = 6.dp), color = Muted, fontSize = 14.sp)
             Spacer(Modifier.height(16.dp))
             if (saved != null) {
                 Text(listOf(saved.label, saved.audio, saved.clock + " / " + saved.length)
@@ -334,15 +376,17 @@ fun Details(card: Card, model: Library, resume: Boolean) {
                 film.kind == Kind.Series -> "Отметить весь сериал как просмотренный"
                 else -> "Отметить фильм как просмотренный"
             }
-            Text(if (eyeFocused) eyeLabel else if (marked) "Просмотрено" else "",
+            val label = when {
+                hints && focused && !expanded -> "OK  ·  Читать полностью"
+                hints && focused && scroll.maxValue > 0 -> "↑ ↓  Прокрутка     OK  ·  Свернуть"
+                hints && focused -> "OK  ·  Свернуть"
+                eyeFocused -> eyeLabel
+                marked -> "Просмотрено"
+                else -> ""
+            }
+            Text(label,
                 Modifier.height(26.dp), color = Mint, fontSize = 15.sp)
-            Row(Modifier.onPreviewKeyEvent {
-                if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val up = it.key == Key.DirectionUp && scroll.canScrollBackward
-                val down = it.key == Key.DirectionDown && scroll.canScrollForward
-                if (up || down) scope.launch { scroll.animateScrollTo(scroll.value + if (up) -150 else 150) }
-                up || down
-            }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (film.problem == null) {
                     val primary = if (!resume || saved == null) "Смотреть"
                         else if (saved.complete && film.kind == Kind.Series) "Далее"
@@ -362,7 +406,7 @@ fun Details(card: Card, model: Library, resume: Boolean) {
                         model.history.toggleWatched(film)
                     }
                 }
-                if (item != null) Action("Убрать из истории", Modifier.size(44.dp),
+                if (model.history.enabled && item?.showInContinue == true) Action("Убрать из «Продолжить просмотр»", Modifier.size(44.dp),
                     lineIcon(R.drawable.ic_delete), iconOnly = true) { deleting = true }
                 Action("Назад", if (film.problem != null) Modifier.focusRequester(focus) else Modifier,
                     lineIcon(R.drawable.ic_back), onClick = model::back)

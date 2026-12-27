@@ -47,7 +47,8 @@ internal val Progress.episodeId get() = episode?.let { EpisodeId(season ?: 0, it
 internal data class Watched(
     val film: Film, val progress: Progress?, val updated: Long,
     val episodes: Map<EpisodeId, EpisodeState> = emptyMap(),
-    val marked: Boolean = false
+    val marked: Boolean = false,
+    val hiddenFromContinue: Boolean = false
 ) {
     val seasons get() = (film.seasons.keys + episodes.keys.map { it.season }).sorted()
 
@@ -59,6 +60,7 @@ internal data class Watched(
 
     val nextEpisode get() = film.kind == Kind.Series && progress?.complete == true && progress.hasNext
     val unfinished get() = !marked && progress != null && (!progress.complete || nextEpisode)
+    val showInContinue get() = unfinished && !hiddenFromContinue
     val status get() = when {
         marked || progress == null -> "Просмотрено"
         nextEpisode -> "Следующая серия"
@@ -69,6 +71,7 @@ internal data class Watched(
 
     fun json() = (progress?.json() ?: JSONObject()).put("marked", marked).put("id", film.id).put("title", film.title)
         .put("kind", film.kind.name).put("year", film.year).put("poster", film.thumb ?: film.poster)
+        .put("hiddenFromContinue", hiddenFromContinue)
         .put("backdrop", film.backdrop).put("updated", updated)
         .put("seasonsInfo", JSONArray().apply {
             film.seasons.forEach { (number, count) ->
@@ -106,7 +109,8 @@ internal data class Watched(
             }
             if (progress == null && !marked && episodes.values.none { it.watched }) return null
             return Watched(Film(id, title, kind, data.optInt("year").takeIf { it > 0 },
-                poster = art("poster"), thumb = art("poster"), backdrop = art("backdrop"), seasons = data.seasonSizes()), progress, data.optLong("updated"), episodes, marked)
+                poster = art("poster"), thumb = art("poster"), backdrop = art("backdrop"), seasons = data.seasonSizes()), progress, data.optLong("updated"), episodes, marked,
+                data.optBoolean("hiddenFromContinue"))
         }
     }
 }
@@ -117,7 +121,7 @@ internal class History {
         private set
     var enabled by mutableStateOf(true)
         private set
-    val continuing get() = if (enabled) items.filter { it.unfinished } else emptyList()
+    val continuing get() = if (enabled) items.filter { it.showInContinue } else emptyList()
     private var notify: ((List<Watched>) -> Unit)? = null
     private var preferences: SharedPreferences? = null
     private var lastWrite = 0L
@@ -149,7 +153,7 @@ internal class History {
         val last = items.firstOrNull()
         if (last?.progress != null && !last.marked && last.film.id == film.id) {
             if (last.progress == progress) return
-            if (!force && now - lastWrite in 0L..4999L && last.progress.episode == progress.episode &&
+            if (!force && !last.hiddenFromContinue && now - lastWrite in 0L..4999L && last.progress.episode == progress.episode &&
                 last.progress.season == progress.season && !progress.ended && progress.complete == last.progress.complete && progress.hasNext == last.progress.hasNext) return
         }
         lastWrite = now
@@ -184,6 +188,11 @@ internal class History {
     private fun replace(updated: Watched) {
         items = items.map { if (it.film.id == updated.film.id) updated else it }
         preferences?.edit { putString("recent", encode()) }
+    }
+
+    fun hideFromContinue(id: Long) {
+        items = items.map { if (it.film.id == id) it.copy(hiddenFromContinue = true) else it }
+        persist()
     }
 
     fun removeEntry(entry: HistoryEntry) {
@@ -227,7 +236,7 @@ internal data class PreviewPlan(val cards: List<PreviewCard>, val remove: List<L
 internal fun previewPlan(items: List<Watched>, old: List<Pair<Long,String?>>): PreviewPlan {
     val remaining = old.associate { it.first to it.second }.toMutableMap()
     val ids = old.associate { it.second to it.first }
-    val entries = items.filter { it.unfinished }.distinctBy { it.film.id }
+    val entries = items.filter { it.showInContinue }.distinctBy { it.film.id }
     val cards = entries.mapIndexed { index, item ->
         val key = "watchart.resume.${item.film.id}"
         val id = ids[key]
