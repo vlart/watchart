@@ -35,11 +35,17 @@ import java.util.Locale
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 
-private const val HOLD_MS = 1500L
+private const val HOLD_MS = 1000L
+private const val FILL_DELAY_MS = 150L
+
+internal fun holdFraction(elapsedMs: Long) =
+    ((elapsedMs - FILL_DELAY_MS).toFloat() / (HOLD_MS - FILL_DELAY_MS)).coerceIn(0f, 1f)
+
 private val confirmKeys = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
 
 @Composable
-internal fun RemoveHistoryDialog(item: Watched, onCancel: () -> Unit, episode: EpisodeId? = null, onRemove: () -> Unit) {
+internal fun RemoveDialog(item: Watched, onCancel: () -> Unit, episode: EpisodeId? = null,
+    fromContinue: Boolean = false, onRemove: () -> Unit) {
     val cancel = remember { FocusRequester() }
     var freshPress by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onCancel) {
@@ -52,9 +58,10 @@ internal fun RemoveHistoryDialog(item: Watched, onCancel: () -> Unit, episode: E
             consume
         }.width(465.dp).clip(Shape).background(Night).padding(26.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Удалить из истории?", color = White, fontSize = 24.sp, fontWeight = FontWeight.Medium)
+            Text(if (fromContinue) "Убрать из «Продолжить просмотр»?" else "Удалить из истории?", color = White, fontSize = 24.sp, fontWeight = FontWeight.Medium)
             Text(item.film.title, color = Mint, fontSize = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val message = when {
+                fromContinue -> "История и позиция просмотра сохранятся."
                 episode != null -> {
                     val season = if (episode.season > 0) "Сезон ${episode.season}  ·  " else ""
                     "${season}Серия ${episode.number}"
@@ -65,7 +72,7 @@ internal fun RemoveHistoryDialog(item: Watched, onCancel: () -> Unit, episode: E
             Text(message, color = Muted, fontSize = 16.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Action("Отмена", Modifier.focusRequester(cancel), onClick = onCancel)
-                Action("Удалить", onClick = onRemove)
+                Action(if (fromContinue) "Убрать" else "Удалить", onClick = onRemove)
             }
         }
         LaunchedEffect(Unit) { cancel.requestFocus() }
@@ -92,38 +99,28 @@ private fun StatusRing(progress: Progress?, done: Boolean, ink: Color) {
 }
 
 @Composable
-private fun ProgressRow(title: String, subtitle: String, progress: Progress?, done: Boolean,
-    modifier: Modifier, entry: HistoryEntry? = null, remove: (() -> Unit)? = null, open: () -> Unit) {
-    var active by remember { mutableStateOf(false) }
+internal fun Modifier.holdToRemove(open: () -> Unit, remove: (() -> Unit)?): Modifier {
+    if (remove == null) return clickable(onClick = open)
     var pressedAt by remember { mutableStateOf<Long?>(null) }
     var fraction by remember { mutableFloatStateOf(0f) }
     val onHold by rememberUpdatedState(remove)
     pressedAt?.let { start ->
         LaunchedEffect(start) {
             // Use real time even when system animations are disabled on the TV.
+            kotlinx.coroutines.delay((start + FILL_DELAY_MS - SystemClock.uptimeMillis()).coerceAtLeast(0L))
             while (pressedAt == start) {
                 withFrameNanos { }
                 if (pressedAt != start) break
-                fraction = ((SystemClock.uptimeMillis() - start).toFloat() / HOLD_MS).coerceIn(0f, 1f)
+                fraction = holdFraction(SystemClock.uptimeMillis() - start)
                 if (fraction >= 1f) {
                     pressedAt = null
-                    onHold?.invoke()
+                    onHold()
                     break
                 }
             }
         }
     }
-    val fill by animateColorAsState(when {
-        active -> White
-        entry != null -> Panel.copy(.8f)
-        else -> Color.Transparent
-    }, tween(170), label = "row focus")
-    Row(modifier.fillMaxWidth().height(if (entry == null) 51.dp else 76.dp)
-        .onFocusChanged {
-            active = it.isFocused
-            if (!active) pressedAt = null
-        }
-        .clip(Shape).background(fill)
+    return onFocusChanged { if (!it.isFocused) pressedAt = null }
         .drawWithContent {
             drawContent()
             if (pressedAt != null && fraction > 0f) {
@@ -134,7 +131,7 @@ private fun ProgressRow(title: String, subtitle: String, progress: Progress?, do
             }
         }
         .onPreviewKeyEvent { event ->
-            if (remove == null || event.key !in confirmKeys) return@onPreviewKeyEvent false
+            if (event.key !in confirmKeys) return@onPreviewKeyEvent false
             val native = event.nativeKeyEvent
             if (event.type == KeyEventType.KeyDown) {
                 if (native.repeatCount == 0 && pressedAt == null) {
@@ -144,11 +141,29 @@ private fun ProgressRow(title: String, subtitle: String, progress: Progress?, do
             } else if (event.type == KeyEventType.KeyUp) {
                 val start = pressedAt
                 pressedAt = null
-                if (start != null && !native.isCanceled && native.eventTime - start < 500L) open()
+                if (start != null && !native.isCanceled) {
+                    val duration = native.eventTime - start
+                    if (duration >= HOLD_MS) remove() else if (duration < 500L) open()
+                }
             }
             true
         }
         .combinedClickable(onClick = open, onLongClick = remove)
+}
+
+@Composable
+private fun ProgressRow(title: String, subtitle: String, progress: Progress?, done: Boolean,
+    modifier: Modifier, entry: HistoryEntry? = null, remove: (() -> Unit)? = null, open: () -> Unit) {
+    var active by remember { mutableStateOf(false) }
+    val fill by animateColorAsState(when {
+        active -> White
+        entry != null -> Panel.copy(.8f)
+        else -> Color.Transparent
+    }, tween(170), label = "row focus")
+    Row(modifier.fillMaxWidth().height(if (entry == null) 51.dp else 76.dp)
+        .onFocusChanged { active = it.isFocused }
+        .clip(Shape).background(fill)
+        .holdToRemove(open, remove)
         .padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         val ink = if (active) Night else White
@@ -178,11 +193,11 @@ private fun ProgressRow(title: String, subtitle: String, progress: Progress?, do
 }
 
 @Composable
-internal fun HistoryScreen(model: Library, catalog: Catalog) {
+internal fun HistoryScreen(model: Library, catalog: Catalog, hints: Boolean) {
     val rows = remember(model.history.items) { historyEntries(model.history.items) }
     var deleting by remember { mutableStateOf<HistoryEntry?>(null) }
     deleting?.let { entry ->
-        RemoveHistoryDialog(entry.title, { deleting = null }, entry.episodeId) {
+        RemoveDialog(entry.title, { deleting = null }, entry.episodeId) {
             val index = rows.indexOfFirst { it.key == entry.key }.coerceAtLeast(0)
             model.history.removeEntry(entry)
             val rest = historyEntries(model.history.items)
@@ -199,7 +214,7 @@ internal fun HistoryScreen(model: Library, catalog: Catalog) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("История просмотров", color = White, fontSize = 28.sp, fontWeight = FontWeight.Normal)
             Spacer(Modifier.weight(1f))
-            if (rows.isNotEmpty()) Text("Удерживайте OK для удаления", Modifier.padding(end = 20.dp),
+            if (hints && rows.isNotEmpty()) Text("Удерживайте OK 1 секунду, чтобы удалить", Modifier.padding(end = 20.dp),
                 color = Muted, fontSize = 15.sp)
             Action("Назад", Modifier.focusRequester(back), onClick = model::back)
         }

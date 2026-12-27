@@ -72,7 +72,11 @@ Watchart sends pointer and keyboard events to the built-in browser. On Android 8
 
 ## Watch history and resume
 
-Select **History** («История») above the search field to see completed and unfinished titles, newest first. Each movie and each episode has its own row. Press OK to open title details. Hold OK for 1.5 seconds to open the removal dialog for the selected episode or movie. To remove all episodes, use the trash icon in series details. Select Delete to confirm or press Back to cancel.
+Select **History** («История») above the search field to see completed and unfinished titles, newest first. Each movie and each episode has its own row. Press OK to open title details. Hold OK for one second to open the removal dialog for the selected episode or movie. Select Delete to confirm or press Back to cancel.
+
+In both History and Continue watching, the hold indicator starts after 150 ms and fills at one second. **Показывать подсказки** controls the on-screen instructions.
+
+Hold OK for one second on a **Continue watching** card or use the trash icon in title details. Choose **Убрать** to hide the movie or series from the home row and TV preview channel. History, episode marks and playback positions stay intact. New playback progress brings an unfinished title back.
 
 In series details, select **Seasons** («Сезоны»). Move left or right between tabs and down to browse episodes. Unplayed episodes have no icon. A half-filled circle indicates partial progress and a checkmark indicates completion. Press OK to request the selected season and episode. Watchart checks the season and episode before recording progress. Fullscreen can open while verification is pending. Check the player labels before pressing Play.
 
@@ -84,7 +88,7 @@ Watchart keeps a separate progress record for each observed season and episode. 
 
 On Android TV 8+ the app shares unfinished titles with the system TV provider in a Watchart preview channel. Launchers such as Google TV and Orbit Home control how many cards they show. This can expose titles, artwork and progress to other TV users and apps with TV listings access. Selecting a card requests resume from the player. Orbit Home 0.1.4 supports the full Watchart row in recent-first order.
 
-The **Resume playback** switch («Продолжать с места остановки») is on by default. Turn it off and save to open titles without automatically accepting a bookmark. You can still use **Continue** on a saved title. Use «Убрать из истории» on a card or «Очистить историю» and confirmation in Settings to remove local entries. This leaves the provider's separate bookmarks and API key intact.
+The **Resume playback** switch («Продолжать с места остановки») is on by default. Turn it off and save to open titles without automatically accepting a bookmark. You can still use **Continue** on a saved title. Remove individual records in History or confirm «Очистить историю» in Settings to clear them all. This leaves the provider's separate bookmarks and API key intact.
 
 Watchart stores one entry per catalog ID in private app preferences. It updates progress about every five seconds during playback and saves the latest observation when you pause, leave the player or put the app in the background. Power loss may cost the last few seconds. The local history starts when you watch through version 1.8. A previous bookmark can still work if the player offers it.
 
