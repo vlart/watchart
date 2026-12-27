@@ -103,7 +103,11 @@ fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
             val page = model.page
             val card = model.card
             when {
-                page != null -> Browser(page, model::back, options, model)
+                page != null -> {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val origins = remember { PlayerOrigins(context.getSharedPreferences("interface", 0)) }
+                    Browser(page, model::back, options, model, origins)
+                }
                 model.settings -> Settings(hasKey, options, model.history, onCancel = { pending = false; model.back() }) { newKey, updated ->
                     keyboard?.hide()
                     options = updated

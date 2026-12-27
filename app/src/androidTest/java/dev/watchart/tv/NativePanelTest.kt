@@ -74,6 +74,137 @@ class NativePanelTest {
         ui.onNodeWithText("00:04").assertIsDisplayed()
     }
 
+    @Test fun switchTranslationEpisode3() = switchTranslationWhilePlaying(3)
+    @Test fun switchTranslationEpisode6() = switchTranslationWhilePlaying(6)
+    @Test fun switchTranslationEpisode12() = switchTranslationWhilePlaying(12)
+
+    private fun switchTranslationWhilePlaying(number: Int) {
+        val id = InstrumentationRegistry.getArguments().getString("translationId")?.toLongOrNull()
+        assumeTrue(id != null && id > 0)
+        val url = requireNotNull(Film(id, "Trial", Kind.Series).watchUrl)
+        ui.setContent {
+            Browser(Page("Проверка переводов", url, true, series = true, resume = false,
+                targetSeason = 3, targetEpisode = number), {})
+        }
+        val inst = InstrumentationRegistry.getInstrumentation()
+        fun key(code: Int) = inst.sendKeyDownUpSync(code)
+        fun exists(matcher: SemanticsMatcher) = ui.onAllNodes(matcher).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        fun waitFor(matcher: SemanticsMatcher, timeout: Long = 35000) =
+            ui.waitUntil(timeout) { exists(matcher) }
+        fun position() = ui.onAllNodes(SemanticsMatcher("elapsed time") { node ->
+            node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().any {
+                it.text.matches(Regex("[0-9]+:[0-9]{2}(:[0-9]{2})?"))
+            }
+        }).fetchSemanticsNodes().firstOrNull()?.config?.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)
+            ?.firstOrNull()?.text?.split(":")?.fold(0) { total, part -> 60 * total + part.toInt() } ?: 0
+        val episode = hasText("Сезон 3  ·  Серия $number")
+        val newStudio = hasText("NewStudio", ignoreCase = true)
+        val tvShows = hasText("✓  TVShows", ignoreCase = true)
+        val switching = hasText("Переключаем перевод…")
+        waitFor(episode)
+        waitFor(hasContentDescription("Воспроизвести"))
+        val playing = hasContentDescription("Пауза")
+        repeat(3) {
+            if (!exists(playing)) {
+                key(KEYCODE_DPAD_CENTER)
+                try {
+                    waitFor(playing, 9000)
+                } catch (_: ComposeTimeoutException) {
+                    // The selected episode can still be preparing its stream.
+                }
+            }
+        }
+        check(exists(playing)) { "S03E$number never started\n" + ui.onRoot().printToString() }
+        key(KEYCODE_DPAD_UP)
+        repeat(6) { key(KEYCODE_DPAD_RIGHT) }
+        ui.waitUntil(12000) { position() >= 50 }
+        key(KEYCODE_DPAD_DOWN)
+        repeat(4) { key(KEYCODE_DPAD_RIGHT) }
+        key(KEYCODE_DPAD_CENTER)
+        waitFor(hasText("Озвучка"), 6000)
+        fun log(line: String) = inst.sendStatus(0, android.os.Bundle().apply { putString("stream", line + "\n") })
+        log("S03E$number menu\n" + ui.onRoot().printToString(maxDepth = 2))
+        waitFor(newStudio.or(hasText("✓  NewStudio", ignoreCase = true)), 5000)
+        fun chooseTranslation(row: Int, label: String) {
+            repeat(8) { key(KEYCODE_DPAD_UP) }
+            repeat(row) { key(KEYCODE_DPAD_DOWN) }
+            val before = position()
+            key(KEYCODE_DPAD_CENTER)
+            waitFor(switching, 3000)
+            ui.waitUntil(24000) { !exists(switching) }
+            ui.onNodeWithText("Не удалось восстановить позицию после смены перевода").assertDoesNotExist()
+            waitFor(episode, 2500)
+            val after = position()
+            org.junit.Assert.assertTrue("$label position $before -> $after", after in (before - 2)..(before + 4))
+            waitFor(playing, 3000)
+            key(KEYCODE_DPAD_CENTER)
+            try {
+                waitFor(hasText("✓  $label", ignoreCase = true), 5000)
+            } catch (error: ComposeTimeoutException) {
+                throw AssertionError("S03E$number expected $label after ${before}s -> ${after}s\n" +
+                    ui.onRoot().printToString(maxDepth = 2), error)
+            }
+            ui.waitUntil(5000) { position() >= after + 2 }
+            log("S03E$number $label: ${before}s -> ${after}s, playback advanced")
+        }
+        if (!exists(tvShows)) chooseTranslation(0, "TVShows")
+        chooseTranslation(2, "NewStudio")
+        chooseTranslation(1, "Профессиональный многоголосый")
+        chooseTranslation(0, "TVShows")
+    }
+
+    @Test fun movieTranslationAndCaptions() {
+        val id = InstrumentationRegistry.getArguments().getString("movieTracksId")?.toLongOrNull()
+        assumeTrue(id != null && id > 0)
+        val url = requireNotNull(Film(id, "Один дома", Kind.Movie).watchUrl)
+        ui.setContent { Browser(Page("Один дома", url, true, resume = false), {}) }
+        val inst = InstrumentationRegistry.getInstrumentation()
+        fun key(code: Int) = inst.sendKeyDownUpSync(code)
+        fun exists(matcher: SemanticsMatcher) = ui.onAllNodes(matcher)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        fun waitFor(matcher: SemanticsMatcher, timeout: Long = 35000) =
+            ui.waitUntil(timeout) { exists(matcher) }
+        waitFor(hasContentDescription("Воспроизвести"))
+        repeat(3) { key(KEYCODE_DPAD_RIGHT) }
+        key(KEYCODE_DPAD_CENTER)
+        waitFor(hasText("Профессиональный дубляж", substring = true), 5000)
+        waitFor(hasText("Первый канал", substring = true), 5000)
+        key(KEYCODE_BACK)
+        repeat(3) { key(KEYCODE_DPAD_LEFT) }
+        key(KEYCODE_DPAD_CENTER)
+        waitFor(hasContentDescription("Пауза"))
+        key(KEYCODE_DPAD_UP)
+        repeat(3) { key(KEYCODE_DPAD_RIGHT) }
+        val clock = SemanticsMatcher("elapsed time after seeking") { node ->
+            node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty()
+                .any { it.text.matches(Regex("00:(3[0-9]|4[0-9])")) }
+        }
+        val clockAdvanced = SemanticsMatcher("elapsed time advanced after seek") { node ->
+            node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty()
+                .any { it.text.matches(Regex("00:(3[3-9]|4[0-9])")) }
+        }
+        waitFor(clockAdvanced, 15000)
+        key(KEYCODE_DPAD_DOWN)
+        repeat(2) { key(KEYCODE_DPAD_RIGHT) }
+        key(KEYCODE_DPAD_CENTER)
+        waitFor(hasText("В этом потоке нет субтитров"), 5000)
+        key(KEYCODE_BACK)
+        key(KEYCODE_DPAD_RIGHT)
+        key(KEYCODE_DPAD_CENTER)
+        waitFor(hasText("Первый канал", substring = true), 5000)
+        repeat(12) { key(KEYCODE_DPAD_UP) }
+        repeat(4) { key(KEYCODE_DPAD_DOWN) }
+        key(KEYCODE_DPAD_CENTER)
+        val switching = hasText("Переключаем перевод…")
+        waitFor(switching, 3000)
+        ui.waitUntil(23000) { !exists(switching) }
+        ui.onNodeWithText("Не удалось восстановить позицию после смены перевода").assertDoesNotExist()
+        waitFor(clock, 3000)
+        waitFor(hasContentDescription("Пауза"), 3000)
+        key(KEYCODE_DPAD_CENTER)
+        waitFor(hasText("✓  Первый канал", substring = true), 5000)
+    }
+
     @Test fun remote() {
         val id = InstrumentationRegistry.getArguments().getString("trialId")?.toLongOrNull()
         assumeTrue(id != null && id > 0)

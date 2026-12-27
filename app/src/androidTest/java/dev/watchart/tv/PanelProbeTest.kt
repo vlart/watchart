@@ -111,6 +111,11 @@ class PanelProbeTest {
                                 "${top.scheme}://${top.authority}" !in viewers) return@addWebMessageListener
                             val raw = msg.data?.takeIf { it.length < 1500 } ?: return@addWebMessageListener
                             val state = runCatching { JSONObject(raw) }.getOrNull() ?: return@addWebMessageListener
+                            if (state.optString("event") in setOf("preview-result", "translation-result", "tracks-result")) {
+                                lastEvent = state.optString("event")
+                                inst.sendStatus(0, Bundle().apply { putString("stream", "$state\n") })
+                                return@addWebMessageListener
+                            }
                             reply = proxy
                             snapshot = state
                             panel = state.optBoolean("custom")
@@ -240,6 +245,58 @@ class PanelProbeTest {
             assertEquals(0, snapshot.getInt("flashes"))
             command("finish")
             await("stock restored") { !panel && snapshot.optBoolean("seekVisible") }
+        } finally { cleanup() }
+    }
+
+    @Test fun inspectMovieTracks() {
+        val id = InstrumentationRegistry.getArguments().getString("trialId")?.toLongOrNull()
+        assumeTrue(id != null && id > 0)
+        val url = requireNotNull(Film(id, "Trial", Kind.Movie).watchUrl)
+        try {
+            mount(url, BuildConfig.PLAYER_ORIGIN, setOf(BuildConfig.VIEWER_ORIGIN, BuildConfig.ALTERNATE_VIEWER_ORIGIN))
+            command("inspect-tracks")
+            await("tracks before playback") { lastEvent == "tracks-result" }
+            command("mute")
+            await("mute") { lastEvent == "mute" }
+            inst.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("initial playback", 25000) { !snapshot.optBoolean("paused") && snapshot.optDouble("time") > 1 }
+            command("inspect-tracks")
+            await("tracks after playback") { lastEvent == "tracks-result" }
+        } finally { cleanup() }
+    }
+
+    @Test fun probeTranslation() {
+        val id = InstrumentationRegistry.getArguments().getString("trialId")?.toLongOrNull()
+        assumeTrue(id != null && id > 0)
+        val url = requireNotNull(Film(id, "Trial", Kind.Series).watchUrl)
+        try {
+            mount(url, BuildConfig.PLAYER_ORIGIN, setOf(BuildConfig.VIEWER_ORIGIN, BuildConfig.ALTERNATE_VIEWER_ORIGIN))
+            command("mute")
+            await("mute") { lastEvent == "mute" }
+            inst.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("initial playback", 20000) { !snapshot.optBoolean("paused") && snapshot.optDouble("time") > 1 }
+            enter()
+            inst.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+            await("seek settled", 10000) { snapshot.optDouble("time") > 10 && !snapshot.optBoolean("seeking") }
+            command("probe-translation")
+            await("translation result", 16000) { lastEvent == "translation-result" }
+        } finally { cleanup() }
+    }
+
+    @Test fun measurePreview() {
+        val args = InstrumentationRegistry.getArguments()
+        val id = args.getString("trialId")?.toLongOrNull()
+        assumeTrue(id != null && id > 0)
+        val kind = if (args.getString("series") == "true") Kind.Series else Kind.Movie
+        val url = requireNotNull(Film(id, "Trial", kind).watchUrl)
+        try {
+            mount(url, BuildConfig.PLAYER_ORIGIN, setOf(BuildConfig.VIEWER_ORIGIN, BuildConfig.ALTERNATE_VIEWER_ORIGIN))
+            command("mute")
+            await("mute") { lastEvent == "mute" }
+            inst.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("initial playback", 20000) { !snapshot.optBoolean("paused") && snapshot.optDouble("time") > 1 }
+            command("measure-preview")
+            await("preview measurement", 35000) { lastEvent == "preview-result" }
         } finally { cleanup() }
     }
 

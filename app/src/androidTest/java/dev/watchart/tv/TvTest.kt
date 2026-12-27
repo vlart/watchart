@@ -28,6 +28,38 @@ class TvTest {
         ui.waitForIdle()
     }
 
+    @Test fun automaticPlayerChange() {
+        val id = InstrumentationRegistry.getArguments().getString("originMovieId")?.toLongOrNull()
+        org.junit.Assume.assumeTrue(id != null && id > 0)
+        val page = Page("Проверка", requireNotNull(film.copy(id = id).watchUrl), true)
+        val prefs = ui.activity.getSharedPreferences("testOrigins", 0)
+        prefs.edit().clear().apply()
+        val origins = PlayerOrigins(prefs, "https://old.invalid")
+        ui.setContent { Browser(page, {}, origins = origins) }
+        ui.waitUntil(70000) { ui.runOnIdle { origins.current == BuildConfig.PLAYER_ORIGIN } }
+        ui.onNodeWithText("Обновить адрес плеера?").assertDoesNotExist()
+        assertEquals(BuildConfig.PLAYER_ORIGIN, PlayerOrigins(prefs, "https://old.invalid").current)
+    }
+
+    @Test fun hiddenPlayerCache() {
+        val prefs = ui.activity.getSharedPreferences("testOrigins", 0)
+        prefs.edit().clear().apply()
+        val origins = PlayerOrigins(prefs)
+        val good = "https://good.invalid"
+        val bad = "https://bad.invalid"
+        origins.record(good, true)
+        origins.record(bad, false, 1000)
+        val restored = PlayerOrigins(prefs)
+        assertEquals(good, restored.current)
+        assertFalse(restored.allowed(bad, 2000))
+        assertTrue(restored.allowed(bad, 901000))
+        restored.record(bad, true)
+        assertTrue(PlayerOrigins(prefs).allowed(bad, 2000))
+        assertEquals(bad, PlayerOrigins(prefs).current)
+        ui.setContent { Watchart(Library().apply { settings = true }, fake, true) {} }
+        ui.onNodeWithText("Адрес плеера").assertDoesNotExist()
+    }
+
     @Test fun submitSearchFromKeyboard() {
         val model = Library()
         ui.setContent { Watchart(model, fake, true) {} }

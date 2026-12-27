@@ -27,6 +27,12 @@ internal class NativePanel(private val series: Boolean) {
     var skip by mutableStateOf<SkipKind?>(null)
     var focus by mutableStateOf(Control.Play)
     var interaction by mutableIntStateOf(0)
+    var switchingTranslation by mutableStateOf(false)
+        private set
+    var translationFailed by mutableIntStateOf(0)
+        private set
+    var awaitingTracks by mutableStateOf(false)
+        private set
     var choices by mutableStateOf<List<String>?>(null)
     var selected by mutableIntStateOf(-1)
     var cursor by mutableIntStateOf(0)
@@ -44,8 +50,18 @@ internal class NativePanel(private val series: Boolean) {
 
     fun receive(data: JSONObject) {
         active = data.optBoolean("panel")
+        if (active && data.has("switchingTranslation")) {
+            switchingTranslation = data.optBoolean("switchingTranslation")
+            visible = true
+            focus = Control.Audio
+            interaction++
+        } else if (!active) {
+            switchingTranslation = false
+        }
+        if (data.optBoolean("translationFailed")) translationFailed++
         if (pending.isEmpty() || data.optString("menu") != pending) return
         val array = data.optJSONArray("choices") ?: return
+        awaitingTracks = data.optBoolean("awaitingTracks")
         choices = List(array.length()) { array.optString(it) }
         selected = data.optInt("selected", -1)
         cursor = selected.coerceIn(0, array.length().coerceAtLeast(1) - 1)

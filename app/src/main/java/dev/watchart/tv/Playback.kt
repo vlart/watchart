@@ -20,6 +20,7 @@ internal class Playback(
     private val viewer: String = BuildConfig.VIEWER_ORIGIN,
     private val player: String = BuildConfig.PLAYER_ORIGIN,
     val panel: NativePanel? = null,
+    private val suggest: ((String) -> Unit)? = null,
     private val save: (Progress, Boolean) -> Unit
 ) {
     private var enabled = false
@@ -29,7 +30,8 @@ internal class Playback(
     private var accepted = false
     var sendingEnter = false
         private set
-    private var ready = false
+    var ready = false
+        private set
     private var offer = false
     private var nextAvailable = false
     private var targetAt = 0L
@@ -43,15 +45,27 @@ internal class Playback(
 
     fun attach(web: WebView) {
         if (!page.autoFullscreen || !page.url.startsWith("https://") ||
-            viewer.isEmpty() || player.isEmpty() ||
+            viewer.isEmpty() ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        val viewers = setOf(viewer, BuildConfig.ALTERNATE_VIEWER_ORIGIN).filter { it.isNotEmpty() }
+        val viewers = setOf(viewer, BuildConfig.ALTERNATE_VIEWER_ORIGIN).filterTo(mutableSetOf()) { it.isNotEmpty() }
+        if (suggest != null) {
+            WebViewCompat.addWebMessageListener(web, "WatchartDiscovery", viewers) { view, message, source, main, _ ->
+                if (watching && main && !ready && !started && origin(view.url) in viewers &&
+                    origin(view.url) == origin(source.toString()) &&
+                    message.type == WebMessageCompat.TYPE_STRING) {
+                    playerOrigin(message.data.orEmpty())?.takeIf { it != player && it !in viewers }?.let(suggest)
+                }
+            }
+            val probe = web.context.assets.open("player-discovery.js").bufferedReader().use { it.readText() }
+            WebViewCompat.addDocumentStartJavaScript(web, probe, setOf("*"))
+        }
+        if (player.isEmpty()) return
         val origins = setOf(player)
         var script = web.context.assets.open("playback.js").bufferedReader().use { it.readText() }
         if (panel != null) {
             val code = web.context.assets.open("panel.js").bufferedReader().use { it.readText() }
-            script = script.replace("/*panel*/null", "($code)(send, text)")
+            script = script.replace("/*panel*/null", "($code)(send, text, ${page.series})")
         }
         WebViewCompat.addWebMessageListener(web, "WatchartPlayback", origins) { view, message, source, main, reply ->
             if (!watching || main || origin(view.url) !in viewers || origin(source.toString()) != player) return@addWebMessageListener
@@ -59,7 +73,10 @@ internal class Playback(
             val raw = message.data?.takeIf { it.length <= 16384 } ?: return@addWebMessageListener
             val data = runCatching { JSONObject(raw) }.getOrNull() ?: return@addWebMessageListener
             if (data.has("panel")) {
-                if (controls === reply && arming) panel?.receive(data)
+                if (controls === reply && arming) {
+                    panel?.receive(data)
+                    if (data.optBoolean("translationStart") && view.hasWindowFocus()) frame?.panelToggle()
+                }
             } else if (data.has("confirmedEpisode")) {
                 if (matchesTarget(data.optInt("confirmedSeason"), data.optInt("confirmedEpisode"))) confirmed = true
             } else if (data.has("focused")) {
@@ -94,6 +111,7 @@ internal class Playback(
         episode == page.targetEpisode && (page.targetSeason == 0 || season == page.targetSeason)
 
     private fun receive(data: JSONObject) {
+        if (data.optBoolean("switchingTranslation")) return
         if (panel?.active == true) panel.progress(data)
         ready = data.optBoolean("controls")
         offer = data.optBoolean("resume")

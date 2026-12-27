@@ -17,6 +17,43 @@ import org.junit.Test
 class PlaybackTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun discoverVisiblePlayerWithoutGrantingAccess() {
+        val viewer = "https://viewer.invalid"
+        val player = "https://new.invalid"
+        val found = mutableListOf<String>()
+        val monitor = Playback(Page("Test", viewer, true), null, viewer, "https://old.invalid",
+            suggest = { found.add(it) }) { _, _ -> }
+        val top = """<style>body{margin:0}iframe{width:100vw;height:95vh;border:0}</style>
+            <iframe style="display:none" src="https://advert.invalid/"></iframe>
+            <iframe src="$player/"></iframe>"""
+        val child = """<div class="allplay"><video></video><input data-allplay="seek"></div>
+            <script>if (window.WatchartPlayback || window.WatchartDiscovery) document.body.innerHTML=''</script>"""
+        lateinit var web: WebView
+        ui.setContent {
+            AndroidView(factory = { ctx ->
+                WebView(ctx).apply {
+                    web = this
+                    settings.javaScriptEnabled = true
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+                            val doc = if (request.isForMainFrame) top else child
+                            return WebResourceResponse("text/html", "utf-8", doc.byteInputStream())
+                        }
+                    }
+                    monitor.attach(this)
+                    loadUrl("$viewer/")
+                }
+            })
+        }
+        ui.waitUntil(8000) { ui.runOnIdle { found.isNotEmpty() } }
+        ui.runOnIdle {
+            assertEquals(listOf(player), found)
+            assertFalse(monitor.ready)
+            monitor.close()
+            web.stopLoading()
+        }
+    }
+
     // A silent two-origin fixture with the same control labels as the TV.
     // Fulfill every request locally, including any browser-generated requests.
     private fun trial(resume: Boolean, completed: Boolean = false, episode: Int = 1, target: Boolean = false): String {
