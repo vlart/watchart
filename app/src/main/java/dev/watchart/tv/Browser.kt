@@ -257,10 +257,16 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
             kotlinx.coroutines.withTimeoutOrNull(5000) { playback.chooseEpisode() }
         } else playback.prepare(web)
         playback.armPanel()
-        repeat(if (page.targetEpisode == null) 2 else 4) {
-            if (host.enteredFullscreen) return@LaunchedEffect
+        // The iframe can finish loading long after the main document. The cover
+        // timeout above cancels this effect, as does onShowCustomView.
+        while (!host.enteredFullscreen && !timedOut) {
+            if (playback.ready) {
+                playback.focusPlayer()
+                delay(150)
+            }
+            if (host.enteredFullscreen || timedOut) return@LaunchedEffect
             web.playerFullscreen()
-            delay(3500)
+            delay(2200)
         }
     }
     val panel = playback.panel
@@ -275,6 +281,9 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
     DisposableEffect(frame) {
         playback.bind(frame)
         onDispose { playback.bind(null) }
+    }
+    LaunchedEffect(frame, manual) {
+        if (frame != null && !manual) playback.startIfPaused(frame)
     }
     fun backPressed() {
         if (frame != null && panel?.active == true) panel.back(leave)

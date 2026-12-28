@@ -263,6 +263,7 @@ internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog) {
     var restore by remember { mutableStateOf(true) }
     LaunchedEffect(id) {
         try {
+            if (!model.pluginEnabled) return@LaunchedEffect
             val result = catalog.seasons(film)
             if (result.isNotEmpty()) {
                 sizes = result

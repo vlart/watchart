@@ -49,6 +49,18 @@
             panel.command(data.slice(6));
             return;
         }
+        if (data === 'focusPlayer' || data === 'checkPaused') {
+            const player = document.querySelector('.allplay');
+            const video = player?.querySelector('video');
+            if (!video || !player.getClientRects().length) return;
+            if (data === 'checkPaused' && (!video.paused || video.ended || video.seeking ||
+                player.classList.contains('allplay--playing'))) return;
+            if (!player.hasAttribute('tabindex')) player.tabIndex = -1;
+            player.focus({preventScroll: true});
+            if (data === 'checkPaused' && document.activeElement === player && document.hasFocus())
+                send({pausedAtStart: true});
+            return;
+        }
         if (performance.now() - start > 15000) return;
         const button = data === 'resume'
             ? document.querySelector('.time_save:not(.hidden) button.time_save__btn')

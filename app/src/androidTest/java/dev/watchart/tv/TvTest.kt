@@ -34,26 +34,27 @@ class TvTest {
     }
 
     // Opt-in real player check. The catalog and user history are never accessed.
-    @Test fun pluginEpisodePlayback() {
-        val id = InstrumentationRegistry.getArguments().getString("pluginSeriesId")?.toLongOrNull()
+    @Test fun pluginEpisodePlayback() = verifyAutoplay("pluginSeriesId", EpisodeId(3, 6))
+
+    @Test fun pluginMoviePlayback() = verifyAutoplay("pluginMovieId", null)
+
+    private fun verifyAutoplay(argument: String, episode: EpisodeId?) {
+        val id = InstrumentationRegistry.getArguments().getString(argument)?.toLongOrNull()
         org.junit.Assume.assumeTrue(id != null && id > 0)
         val model = Library()
-        val series = film.copy(id = id, title = "WatchArt Lab", kind = Kind.Series)
+        val title = film.copy(id = id, title = "WatchArt Lab",
+            kind = if (episode == null) Kind.Movie else Kind.Series)
         ui.runOnIdle {
-            model.select(series, fake)
-            model.playEpisode(EpisodeId(3, 6))
+            model.select(title, fake)
+            if (episode == null) model.watch(false) else model.playEpisode(episode)
         }
         ui.setContent { Watchart(model, fake, true) {} }
-        ui.waitUntil(45000) {
-            ui.onAllNodesWithText("Сезон 3  ·  Серия 6").fetchSemanticsNodes().isNotEmpty()
-        }
-        if (ui.onAllNodesWithContentDescription("Воспроизвести").fetchSemanticsNodes().isNotEmpty()) {
-            key(KeyEvent.KEYCODE_DPAD_CENTER)
-        }
         fun position() = ui.runOnIdle {
-            model.history.items.firstOrNull()?.progress?.takeIf { it.episodeId == EpisodeId(3, 6) }?.position
+            model.history.items.firstOrNull()?.progress?.takeIf { it.episodeId == episode }?.position
         }
-        ui.waitUntil(45000) { position() != null }
+        ui.waitUntil(60000) {
+            position() != null && ui.onAllNodesWithContentDescription("Пауза").fetchSemanticsNodes().isNotEmpty()
+        }
         val first = requireNotNull(position())
         ui.waitUntil(25000) { (position() ?: 0.0) >= first + 2.0 }
     }
@@ -96,7 +97,7 @@ class TvTest {
         key(KeyEvent.KEYCODE_DPAD_CENTER)
         ui.onNode(hasSetTextAction()).assertIsFocused().performTextInput("На")
         ui.runOnIdle { assertEquals("На", model.query) }
-        ui.onNode(hasSetTextAction()).performImeAction()
+        ui.onNode(hasSetTextAction() and isFocused()).performImeAction()
         ui.onNodeWithText("На орбите").assertIsFocused()
     }
 
@@ -132,10 +133,10 @@ class TvTest {
         var stored = false
         ui.setContent { Watchart(model, invalid, false) { stored = it.isNotEmpty() } }
         ui.onNodeWithText("Дюна").performClick()
-        ui.onNodeWithText("Настройки").assertIsDisplayed()
+        ui.onNodeWithText("Ключ API").assertIsDisplayed()
         key(KeyEvent.KEYCODE_DPAD_CENTER)
-        ui.onNode(hasSetTextAction()).performTextInput("dummy")
-        ui.onNode(hasSetTextAction()).performImeAction()
+        ui.onNode(hasSetTextAction() and isFocused()).performTextInput("dummy")
+        ui.onNode(hasSetTextAction() and isFocused()).performImeAction()
         ui.runOnIdle { assertTrue(stored) }
         ui.onNodeWithText("Загадка").performClick()
         ui.onNodeWithText("Неизвестно, фильм это или сериал").assertIsDisplayed()
@@ -143,6 +144,115 @@ class TvTest {
         ui.onNodeWithText("Трейлер").assertDoesNotExist()
         ui.onNodeWithText("Описание пока недоступно").assertIsDisplayed()
         ui.onNodeWithText("Назад").assertIsFocused()
+    }
+
+    @Test fun postersKeepSizeWithContinueWatching() {
+        val model = Library()
+        val media = object : MediaCatalog {
+            override suspend fun trending() = listOf(film.copy(title = "Постер"))
+            override suspend fun search(query: String) = trending()
+            override suspend fun details(film: Film) = film
+        }
+        ui.setContent { Watchart(model, fake, true, media = media) {} }
+        fun poster() = ui.onNodeWithTag("poster-0", useUnmergedTree = true)
+            .fetchSemanticsNode().size
+        val size = poster()
+        assertEquals(size.width * 1.5, size.height.toDouble(), 1.0)
+        ui.runOnIdle { model.history.record(film, Progress(60.0, 1500.0, null, null, ""), true) }
+        ui.onNodeWithText("Продолжить просмотр").assertIsDisplayed()
+        assertEquals(size, poster())
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Постер").assertIsFocused().assertIsDisplayed()
+        assertEquals(size, poster())
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        ui.runOnIdle { model.history.hideFromContinue(requireNotNull(film.id)) }
+        ui.onNodeWithText("Продолжить просмотр").assertDoesNotExist()
+        assertEquals(size, poster())
+    }
+
+    @Test fun independentCatalogWithPluginOff() {
+        val model = Library().apply { enablePlugin(false); query = "На" }
+        val media = object : MediaCatalog {
+            val movie = film.copy(id = null, tmdbId = 42, rating = null, tmdbRating = 8.0)
+            override suspend fun trending() = listOf(movie)
+            override suspend fun search(query: String) = listOf(movie.copy(kind = Kind.Series, title = "Север"))
+            override suspend fun details(film: Film) = film.copy(description = "Описание из TMDB")
+        }
+        val disabled = object : Catalog {
+            override suspend fun search(query: String): List<Film> = error("Plugin search")
+            override suspend fun details(film: Film): Film = error("Plugin details")
+        }
+        ui.setContent { Watchart(model, disabled, false, media = media) {} }
+        ui.onNodeWithText("В тренде за неделю · TMDB").assertIsDisplayed()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Описание из TMDB").assertIsDisplayed()
+        ui.onNodeWithText("TMDB 8.0").assertIsDisplayed()
+        ui.onNodeWithText("Смотреть").assertDoesNotExist()
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Север").assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Описание из TMDB").assertIsDisplayed()
+        ui.onNodeWithText("Сезоны").assertDoesNotExist()
+        ui.onNodeWithText("Назад").assertIsFocused()
+    }
+
+    @Test fun pluginTogglePreservesHistoryAndKey() {
+        val model = Library().apply { settings = true }
+        val progress = Progress(60.0, 1500.0, null, null, "")
+        model.history.record(film, progress, true)
+        var saved = true
+        ui.setContent {
+            Watchart(model, fake, true, saveOptions = { saved = it.pluginEnabled }) { fail("Key changed") }
+        }
+        val toggle = ui.onNodeWithText(installedPlugin.name)
+        fun save() {
+            ui.onNodeWithText("Сохранить").performScrollTo().requestFocus().assertIsFocused()
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+        }
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        toggle.assertIsFocused().assertIsOn()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        toggle.assertIsOff()
+        key(KeyEvent.KEYCODE_BACK)
+        ui.runOnIdle { assertTrue(saved && model.pluginEnabled) }
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        ui.onNodeWithContentDescription("Настройки").assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        toggle.assertIsFocused().assertIsOn()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        toggle.assertIsOff()
+        save()
+        ui.onNodeWithText("Настроить плагины").assertIsFocused()
+        ui.onNodeWithText("Найти").assertDoesNotExist()
+        ui.runOnIdle { assertFalse(saved || model.pluginEnabled) }
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Продолжить").assertDoesNotExist()
+        ui.onNodeWithText("Назад").assertIsFocused()
+        key(KeyEvent.KEYCODE_BACK)
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        toggle.assertIsOff().assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        toggle.assertIsOn()
+        save()
+        ui.onNodeWithText("Найти").assertIsDisplayed()
+        ui.runOnIdle {
+            assertTrue(saved && model.pluginEnabled)
+            assertEquals(progress, model.history.items.single().progress)
+        }
     }
 
     @Test fun savingHintsPreservesTheExistingKey() {

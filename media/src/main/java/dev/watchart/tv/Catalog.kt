@@ -21,6 +21,9 @@ data class Film(
     val trailer: String? = null,
     val seasons: Map<Int, Int> = emptyMap(),
     val imdbRating: Double? = null,
+    val tmdbId: Long? = null,
+    val tmdbRating: Double? = null,
+    val originalTitle: String? = null,
 ) {
     val problem: String? get() = when {
         id == null || id <= 0 -> "У этого результата нет корректного ID"

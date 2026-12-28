@@ -23,6 +23,46 @@ data class Page(val title: String, val url: String, val autoFullscreen: Boolean 
 
 class Library(private val source: PlaybackSource = installedPlugin) : ViewModel() {
     internal val history = History()
+    var pluginEnabled by mutableStateOf(true)
+        private set
+
+    fun enablePlugin(enabled: Boolean, preserveCatalog: Boolean = false) {
+        if (pluginEnabled == enabled) return
+        pluginEnabled = enabled
+        if (!preserveCatalog) resetCatalog()
+        if (!enabled) {
+            page = null
+            seasonsOpen = false
+            card = null
+        }
+    }
+
+    var restoreTrending = false
+    var trending by mutableStateOf<Results>(Results.Home)
+        private set
+    private var trendingJob: Job? = null
+
+    fun resetCatalog() {
+        job?.cancel()
+        trendingJob?.cancel()
+        restoreTrending = false
+        trending = Results.Home
+        results = Results.Home
+        index = 0
+    }
+
+    fun loadTrending(catalog: MediaCatalog) {
+        if (trending != Results.Home) return
+        trending = Results.Loading
+        trendingJob = viewModelScope.launch {
+            trending = try {
+                Results.Matches(catalog.trending())
+            } catch (e: IOException) {
+                Results.Error(e.explain())
+            }
+        }
+    }
+
     var historyOpen by mutableStateOf(false)
     var historyKey: String? = null
     var seasonsOpen by mutableStateOf(false)
@@ -45,6 +85,7 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
         (this as? CatalogFailure)?.reason ?: "Нет связи с каталогом. Проверьте интернет и повторите поиск"
 
     fun search(catalog: Catalog) {
+        if (!pluginEnabled && catalog !is MediaCatalog) return
         query = query.trim()
         job?.cancel()
         index = 0
@@ -65,7 +106,8 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
 
     fun select(film: Film, catalog: Catalog) {
         job?.cancel()
-        val valid = (film.id ?: 0L) > 0
+        val valid = if (catalog is MediaCatalog) film.tmdbId != null
+            else pluginEnabled && (film.id ?: 0L) > 0
         selectedEpisode = null
         card = Card(film, valid)
         if (!valid) return
@@ -78,7 +120,24 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
         }
     }
 
+    fun findSource(catalog: Catalog) {
+        val current = card ?: return
+        val film = current.film
+        if (!pluginEnabled || current.loading || film.tmdbId == null || film.id != null) return
+        card = Card(film, true)
+        job = viewModelScope.launch {
+            card = try {
+                val match = film.matchSource(catalog.search(film.title))
+                if (match == null) Card(film, false, "Точное совпадение в источнике не найдено")
+                else Card(match, false)
+            } catch (e: IOException) {
+                Card(film, false, e.explain())
+            }
+        }
+    }
+
     internal fun resumePreview(film: Film, resume: Boolean) {
+        if (!pluginEnabled) return
         card = Card(film, false)
         watch(resume)
     }
@@ -90,7 +149,7 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
     private fun play(resume: Boolean, episode: EpisodeId?) {
         val selected = card ?: return
         val film = selected.film
-        if (selected.loading || film.problem != null) return
+        if (!pluginEnabled || selected.loading || film.problem != null) return
         if (episode != null && (film.kind != Kind.Series || episode.number <= 0)) return
         val target = source.resolve(film, episode)
         if (target == null) {
@@ -104,6 +163,7 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
     }
 
     fun trailer() {
+        if (!pluginEnabled) return
         val film = card?.film ?: return
         film.trailer?.let { page = Page("Трейлер · " + film.title, it) }
     }

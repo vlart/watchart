@@ -18,6 +18,7 @@ data class WebPlayer(
 )
 
 interface MediaPlugin : PlaybackSource {
+    val id: String
     val name: String
     val keyBot: String
     val catalogSite: String

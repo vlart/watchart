@@ -3,6 +3,7 @@ package dev.watchart.poiskkino
 import dev.watchart.tv.*
 
 object PoiskKinoPlugin : MediaPlugin {
+    override val id = "poiskkino"
     override val name = "ПоискКино"
     override val keyBot = BuildConfig.KEY_BOT
     override val catalogSite = BuildConfig.CATALOG_SITE

@@ -41,6 +41,7 @@ internal class Playback(
     private var started = false
     private var seriesMatches = false
     private var playing = false
+    private var startRequested = false
     private var frame: PlayerFrame? = null
 
     fun attach(web: WebView) {
@@ -79,6 +80,12 @@ internal class Playback(
                 if (controls === reply && arming) {
                     panel?.receive(data)
                     if (data.optBoolean("translationStart") && view.hasWindowFocus()) frame?.panelToggle()
+                }
+            } else if (data.has("pausedAtStart")) {
+                val current = frame ?: return@addWebMessageListener
+                if (startRequested && controls === reply && canStart(current)) {
+                    startRequested = false
+                    current.panelToggle()
                 }
             } else if (data.has("confirmedEpisode")) {
                 if (matchesTarget(data.optInt("confirmedSeason"), data.optInt("confirmedEpisode"))) confirmed = true
@@ -147,6 +154,37 @@ internal class Playback(
     }
 
     private var arming = false
+
+    fun focusPlayer() {
+        controls?.postMessage("focusPlayer")
+    }
+
+    private fun untouched(current: PlayerFrame) =
+        !current.userInput && (panel?.interaction ?: 0) == 0
+
+    private fun canStart(current: PlayerFrame) =
+        watching && frame === current && current.hasWindowFocus() && current.isShown &&
+            ready && confirmed && !playing && untouched(current) &&
+            !(offer && page.resume && page.targetEpisode == null)
+
+    suspend fun startIfPaused(current: PlayerFrame) {
+        if (!enabled) return
+        // Never blindly toggle Space: the site may already be playing or buffering.
+        repeat(32) {
+            delay(250)
+            if (playing || !untouched(current)) return
+            if (it >= 4 && canStart(current)) {
+                startRequested = true
+                try {
+                    controls?.postMessage("checkPaused")
+                    delay(750)
+                } finally {
+                    startRequested = false
+                }
+                return
+            }
+        }
+    }
 
     suspend fun armPanel() {
         if (!enabled || panel == null) return
