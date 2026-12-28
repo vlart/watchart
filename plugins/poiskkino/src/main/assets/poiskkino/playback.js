@@ -9,6 +9,8 @@
     const panel = /*panel*/null;
     let previous = '';
     let lastSent = 0;
+    let probeFrame = /*diagnostics*/false;
+    let observedVideo;
 
     // Read only the selected values, excluding entries in the dropdown lists.
     function fields() {
@@ -17,6 +19,7 @@
             .sort((a,b) => Number(!!b.getClientRects().length) - Number(!!a.getClientRects().length));
     }
     let target = /*target*/null;
+    let bookmark = /*bookmark*/null;
     let lastChange = 0;
     let seasonReadyAt = 0;
     let matchedAt = 0;
@@ -76,6 +79,15 @@
         const player = document.querySelector('.allplay');
         const rail = player?.querySelector('input[data-allplay="seek"]');
         const media = player?.querySelector('video');
+        if (probeFrame && media?.requestVideoFrameCallback && media !== observedVideo) {
+            observedVideo = media;
+            media.requestVideoFrameCallback(() => {
+                if (probeFrame && media === observedVideo && media.isConnected) {
+                    probeFrame = false;
+                    send({firstFrame: true});
+                }
+            });
+        }
         const hasClock = media && Number.isFinite(media.duration) && media.duration > 0 && media.currentTime > 0;
         const playing = hasClock ? !media.paused && !media.ended : !!player?.classList.contains('allplay--playing');
         const labels = fields().map(text);
@@ -116,6 +128,17 @@
             season, episode, audio: audio.slice(0, 80), resume,
             controls: !!rail, next: !!next && !next.disabled
         };
+        // A fallback selection can start at zero. Only seek on the same cut.
+        if (bookmark && age > 30000) bookmark = null;
+        if (bookmark && season === bookmark.season && episode === bookmark.episode) {
+            data.seekingBookmark = true;
+            if (!target && media && media.readyState >= 2 && !media.seeking && playing &&
+                Math.abs(data.length - bookmark.length) < 3) {
+                if (data.time < 15 && bookmark.time > data.time + 3)
+                    media.currentTime = Math.max(0, media.currentTime + bookmark.time - data.time);
+                bookmark = null;
+            }
+        }
         panel?.update(player, media, data);
         const key = JSON.stringify(data);
         if (key !== previous || (target || age < 12000) || age - lastSent > 3000) {

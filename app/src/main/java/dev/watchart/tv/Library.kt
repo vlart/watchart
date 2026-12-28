@@ -19,10 +19,14 @@ sealed interface Results {
 data class Card(val film: Film, val loading: Boolean, val error: String? = null, val resolving: Boolean = false)
 data class Page(val title: String, val url: String, val autoFullscreen: Boolean = false, val artwork: String? = null,
     val series: Boolean = false, val resume: Boolean = true,
-    val targetSeason: Int? = null, val targetEpisode: Int? = null, val player: WebPlayer? = null)
+    val targetSeason: Int? = null, val targetEpisode: Int? = null, val player: WebPlayer? = null) {
+    internal var startup: StartupTrace? = null
+}
 
 class Library(private val source: PlaybackSource = installedPlugin) : ViewModel() {
     internal val history = History()
+    internal var newTrace: (() -> StartupTrace)? = null
+    private var cachedMatch = false
     internal var matches: SourceMatches? = null
     var pluginEnabled by mutableStateOf(true)
         private set
@@ -112,6 +116,7 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
             else pluginEnabled && (film.id ?: 0L) > 0
         selectedEpisode = null
         val selected = if (catalog is MediaCatalog && pluginEnabled) matches?.restore(film) ?: film else film
+        cachedMatch = catalog is MediaCatalog && film.id == null && selected.id != null
         card = Card(selected, valid)
         if (!valid) return
         job = viewModelScope.launch {
@@ -123,7 +128,23 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
         }
     }
 
-    internal fun withSource(catalog: Catalog?, action: () -> Unit) {
+    internal fun watchFromCard(catalog: Catalog?, resume: Boolean) {
+        val current = card ?: return
+        if (!pluginEnabled || current.resolving) return
+        val trace = newTrace?.invoke()
+        trace?.mark(if (resume) "watch" else "start_over")
+        trace?.mark(when {
+            current.film.id == null -> "lookup"
+            cachedMatch -> "cache_hit"
+            else -> "known_id"
+        })
+        withSource(catalog, trace) {
+            trace?.mark("source_ready")
+            play(resume, null, trace)
+        }
+    }
+
+    internal fun withSource(catalog: Catalog?, trace: StartupTrace? = null, action: () -> Unit) {
         val current = card ?: return
         val film = current.film
         if (!pluginEnabled || current.resolving) return
@@ -138,6 +159,7 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
         }
         if (catalog == null || film.tmdbId == null || film.id != null) return
         if (film.year == null) {
+            trace?.mark("missing_year")
             card = Card(film, false, "Без года выпуска нельзя точно определить источник")
             return
         }
@@ -146,10 +168,12 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
             val match = try {
                 film.matchSource(catalog.search(film.title))
             } catch (e: IOException) {
+                trace?.mark("lookup_error")
                 card = Card(film, false, e.explain())
                 return@launch
             }
             if (match == null) {
+                trace?.mark("no_match")
                 card = Card(film, false, "Точное совпадение в источнике не найдено")
                 return@launch
             }
@@ -165,24 +189,26 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
         watch(resume)
     }
 
-    fun watch(resume: Boolean = true) = play(resume, null)
+    fun watch(resume: Boolean = true) = play(resume, null, newTrace?.invoke()?.apply { mark("direct") })
 
-    internal fun playEpisode(key: EpisodeId) = play(false, key)
+    internal fun playEpisode(key: EpisodeId) = play(false, key, newTrace?.invoke()?.apply { mark("episode") })
 
-    private fun play(resume: Boolean, episode: EpisodeId?) {
+    private fun play(resume: Boolean, episode: EpisodeId?, trace: StartupTrace?) {
         val selected = card ?: return
         val film = selected.film
         if (!pluginEnabled || selected.loading || film.problem != null) return
         if (episode != null && (film.kind != Kind.Series || episode.number <= 0)) return
         val target = source.resolve(film, episode)
         if (target == null) {
+            trace?.mark("no_target")
             card = selected.copy(error = "Источник просмотра недоступен")
             return
         }
         if (episode != null) selectedEpisode = episode
+        trace?.mark(if (film.kind == Kind.Series) "series_target" else "movie_target")
         page = Page(film.title, target.url, autoFullscreen = target.player != null,
             artwork = film.backdrop ?: film.poster, series = film.kind == Kind.Series, resume = resume,
-            targetSeason = episode?.season, targetEpisode = episode?.number, player = target.player)
+            targetSeason = episode?.season, targetEpisode = episode?.number, player = target.player).also { it.startup = trace }
     }
 
     fun trailer() {

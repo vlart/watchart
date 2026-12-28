@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import androidx.core.net.toUri
+import androidx.core.view.doOnPreDraw
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams
@@ -45,7 +46,7 @@ fun openExternal(context: Context, url: String): String? = try {
     "Система запретила открытие браузера"
 }
 
-private class VideoHost(val exit: () -> Unit) : WebChromeClient() {
+private class VideoHost(val exit: () -> Unit, val trace: StartupTrace?) : WebChromeClient() {
     var video by mutableStateOf<View?>(null)
         private set
     private var callback: CustomViewCallback? = null
@@ -57,6 +58,7 @@ private class VideoHost(val exit: () -> Unit) : WebChromeClient() {
 
     override fun onShowCustomView(view: View, callback: CustomViewCallback) {
         if (video != null) return callback.onCustomViewHidden()
+        trace?.mark("fullscreen_callback")
         enteredFullscreen = true
         this.callback = callback
         video = view
@@ -100,13 +102,16 @@ internal fun Browser(page: Page, close: () -> Unit, options: PlayerOptions = Pla
     key(page, attempt) {
         val player = trial ?: origins?.current ?: page.player?.initialOrigin.orEmpty()
         val playback = remember {
+            val trace = page.startup?.attempt(attempt)
+            trace?.mark("browser")
             val film = library?.card?.film
             val history = library?.history
             Playback(page, history?.items?.find { it.film.id == film?.id }?.progress,
-                player = player,
+                player = player, trace = trace,
                 suggest = if (origins == null || trial != null) null else { address ->
                     // A document-start script requires a new WebView. Only retry once per launch.
                     if (trial == null && origins.allowed(address)) {
+                        trace?.mark("domain_change")
                         trial = address
                         attempt++
                     }
@@ -139,7 +144,8 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
             }
         }
     }
-    val host = remember { VideoHost(leave) }
+    val trace = playback.trace
+    val host = remember { VideoHost(leave, trace) }
     val external = remember { FocusRequester() }
     val expand = remember { FocusRequester() }
     val back = remember { FocusRequester() }
@@ -158,6 +164,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
     }
     val web = remember {
         try {
+            trace?.mark("webview_create")
             object : WebView(context) {
                 // Chromium can consume these keys before an OnKeyListener sees them.
                 override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -184,6 +191,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
                     }
                 }
             }.apply {
+                trace?.mark("webview_created")
                 // Chromium treats WRAP_CONTENT as a zero-height CSS viewport for
                 // percentage sizing, even if Compose fills the AndroidView.
                 layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
@@ -200,11 +208,15 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
                 webChromeClient = host
                 webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                        trace?.mark("page_started")
                         loaded = false
                     }
 
                     override fun onPageFinished(view: WebView, url: String) {
-                        if (view.url == url) loaded = true
+                        if (view.url == url) {
+                            trace?.mark("page_finished")
+                            loaded = true
+                        }
                     }
 
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
@@ -220,6 +232,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
                     // HTTP responses including 404 are left to the site.
                 }
                 playback.attach(this)
+                trace?.mark("load_url")
                 loadUrl(page.url)
             }
         } catch (_: RuntimeException) { null }
@@ -232,6 +245,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
         else -> null
     }
     LaunchedEffect(video, error, manual) {
+        if (error != null) trace?.mark(if (timedOut) "fullscreen_timeout" else "load_error")
         if (!testing || manual) return@LaunchedEffect
         if (error != null) onResult(false)
         else if (video != null) {
@@ -248,15 +262,33 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
         delay(if (page.targetEpisode == null && playback.panel == null) 15000L else 30000L)
         timedOut = true
     }
-    LaunchedEffect(loaded, manual, video, error) {
-        if (!loaded || manual || error != null || web == null || video != null) return@LaunchedEffect
-        delay(1500)
+    // Fall back to the page timer for players that never report controls.
+    var settled by remember(loaded) { mutableStateOf(false) }
+    LaunchedEffect(loaded) {
+        if (loaded) {
+            delay(1500)
+            settled = true
+        }
+    }
+    val canPrepare = playback.canPrepareEarly || settled
+    LaunchedEffect(canPrepare, manual, video, error) {
+        if (!canPrepare || manual || error != null || web == null || video != null) return@LaunchedEffect
+        trace?.mark(if (settled) "page_timer" else "player_ready")
+        trace?.mark("prepare")
         if (page.targetEpisode != null) {
             // Presentation does not depend on the history bridge. Keep selection running
             // in the same document when Chromium attaches its fullscreen surface.
             kotlinx.coroutines.withTimeoutOrNull(5000) { playback.chooseEpisode() }
+        } else if (!playback.verifyEpisode()) {
+            trace?.mark("episode_mismatch")
+            browserError = "Не удалось восстановить серию. Выберите её в разделе «Сезоны»."
+            manual = true
+            return@LaunchedEffect
         } else playback.prepare(web)
+        trace?.mark("prepare_done")
         playback.armPanel()
+        trace?.mark("panel_wait_done")
+        var requests = 0
         // The iframe can finish loading long after the main document. The cover
         // timeout above cancels this effect, as does onShowCustomView.
         while (!host.enteredFullscreen && !timedOut) {
@@ -265,6 +297,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
                 delay(150)
             }
             if (host.enteredFullscreen || timedOut) return@LaunchedEffect
+            trace?.mark("fullscreen_try_${++requests}")
             web.playerFullscreen()
             delay(2200)
         }
@@ -377,6 +410,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
                     frame.apply {
                         setBackgroundColor(android.graphics.Color.BLACK)
                         addView(video, FrameLayout.LayoutParams(-1, -1))
+                        if (trace != null) doOnPreDraw { trace.mark("fullscreen_draw") }
                         video.requestFocus()
                     }
                 },
