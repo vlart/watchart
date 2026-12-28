@@ -425,14 +425,14 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
                         else if (saved.complete && film.kind == Kind.Series) "Далее"
                         else if (saved.complete) "Смотреть" else "Продолжить"
                     Action(primary, Modifier.focusRequester(focus), Icons.Default.PlayArrow, primary = true) {
-                        model.withSource(catalog) { model.watch(resume) }
+                        model.watchFromCard(catalog, resume)
                     }
                     if (film.kind == Kind.Series && (fromTmdb || !card.loading))
                         Action("Сезоны", Modifier.focusRequester(seasons)) {
                             model.withSource(catalog) { model.seasonsOpen = true }
                         }
                     if (saved != null && !(saved.complete && film.kind == Kind.Movie))
-                        Action(if (resume) "С начала" else "Продолжить") { model.withSource(catalog) { model.watch(!resume) } }
+                        Action(if (resume) "С начала" else "Продолжить") { model.watchFromCard(catalog, !resume) }
                 }
                 if (model.pluginEnabled && film.trailer != null) Action("Трейлер", icon = lineIcon(R.drawable.ic_trailer), onClick = model::trailer)
                 if (film.problem == null && model.history.enabled && !card.loading) {

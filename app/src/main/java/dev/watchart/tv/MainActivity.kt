@@ -1,5 +1,9 @@
 package dev.watchart.tv
 
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewStartUpConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import android.os.Bundle
 import android.content.Intent
 import android.os.Build
@@ -39,11 +43,30 @@ data class PlayerOptions(
     val pluginEnabled: Boolean = true
 )
 
+@androidx.annotation.OptIn(WebViewCompat.ExperimentalAsyncStartUp::class)
+private fun warmUpWebView() {
+    val worker = Dispatchers.IO.asExecutor()
+    val config = WebViewStartUpConfig.Builder { task ->
+        worker.execute {
+            try {
+                task.run()
+            } catch (_: RuntimeException) {
+                // WebView may be unavailable. BrowserSession handles that on demand.
+                android.util.Log.w("WatchArtStartup", "warmup_unavailable")
+            }
+        }
+    }.build()
+    WebViewCompat.startUpWebView(config) { android.util.Log.i("WatchArtStartup", "warmup_done") }
+}
+
 class MainActivity : ComponentActivity() {
     private val library by viewModels<Library>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (packageName == "dev.watchart.tv.pluginlab") {
+            library.newTrace = { StartupTrace { android.util.Log.i("WatchArtStartup", it) } }
+        }
         val prefs = getSharedPreferences("catalog", MODE_PRIVATE)
         val app = applicationContext
         val preferences = getSharedPreferences("interface", MODE_PRIVATE)
@@ -53,6 +76,9 @@ class MainActivity : ComponentActivity() {
             matches.edit { putString(key, value) }
         }
         library.enablePlugin(preferences.getBoolean(pluginKey, true))
+        if (packageName == "dev.watchart.tv.pluginlab" && library.pluginEnabled && intent.action != Intent.ACTION_VIEW) {
+            warmUpWebView()
+        }
         fun syncPreview(items: List<Watched>) {
             if (Build.VERSION.SDK_INT >= 26) HomePreview.enqueue(app, if (library.pluginEnabled) items else emptyList())
         }

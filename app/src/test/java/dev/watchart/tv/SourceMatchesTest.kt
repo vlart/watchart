@@ -35,11 +35,16 @@ class SourceMatchesTest {
     @Test fun watchOnceThenReopenFromPersistentStore() {
         val plugin = catalog { listOf(source) }
         val first = library()
+        val events = mutableListOf<String>()
+        first.newTrace = { StartupTrace { events.add(it.substringAfter("event=")) } }
         first.select(movie, media)
         assertEquals(0, calls)
-        first.withSource(plugin) { first.watch() }
+        first.watchFromCard(plugin, true)
+        assertEquals(listOf("watch", "lookup", "source_ready", "movie_target"), events)
+        events.clear()
         assertEquals("https://test.invalid/507", first.page?.url)
         val reopened = library()
+        reopened.newTrace = first.newTrace
         reopened.select(movie, media)
         val film = requireNotNull(reopened.card).film
         assertEquals(507L, film.id)
@@ -47,7 +52,8 @@ class SourceMatchesTest {
         assertEquals(movie.tmdbRating, film.tmdbRating)
         assertEquals(source.rating, film.rating)
         assertEquals(source.imdbRating, film.imdbRating)
-        reopened.withSource(plugin) { reopened.watch(false) }
+        reopened.watchFromCard(plugin, false)
+        assertEquals(listOf("start_over", "cache_hit", "source_ready", "movie_target"), events)
         assertEquals(false, reopened.page?.resume)
         assertEquals(1, calls)
         reopened.select(movie.copy(year = 1984), media)
