@@ -16,13 +16,14 @@ sealed interface Results {
     data class Error(val message: String) : Results
 }
 
-data class Card(val film: Film, val loading: Boolean, val error: String? = null)
+data class Card(val film: Film, val loading: Boolean, val error: String? = null, val resolving: Boolean = false)
 data class Page(val title: String, val url: String, val autoFullscreen: Boolean = false, val artwork: String? = null,
     val series: Boolean = false, val resume: Boolean = true,
     val targetSeason: Int? = null, val targetEpisode: Int? = null, val player: WebPlayer? = null)
 
 class Library(private val source: PlaybackSource = installedPlugin) : ViewModel() {
     internal val history = History()
+    internal var matches: SourceMatches? = null
     var pluginEnabled by mutableStateOf(true)
         private set
 
@@ -31,6 +32,7 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
         pluginEnabled = enabled
         if (!preserveCatalog) resetCatalog()
         if (!enabled) {
+            if (card != null) job?.cancel()
             page = null
             seasonsOpen = false
             card = null
@@ -109,30 +111,51 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
         val valid = if (catalog is MediaCatalog) film.tmdbId != null
             else pluginEnabled && (film.id ?: 0L) > 0
         selectedEpisode = null
-        card = Card(film, valid)
+        val selected = if (catalog is MediaCatalog && pluginEnabled) matches?.restore(film) ?: film else film
+        card = Card(selected, valid)
         if (!valid) return
         job = viewModelScope.launch {
             try {
-                card = Card(catalog.details(film), false)
+                card = Card(catalog.details(selected), false)
             } catch (e: IOException) {
-                card = Card(film, false, e.explain())
+                card = Card(selected, false, e.explain())
             }
         }
     }
 
-    fun findSource(catalog: Catalog) {
+    internal fun withSource(catalog: Catalog?, action: () -> Unit) {
         val current = card ?: return
         val film = current.film
-        if (!pluginEnabled || current.loading || film.tmdbId == null || film.id != null) return
-        card = Card(film, true)
+        if (!pluginEnabled || current.resolving) return
+        // A quick OK must not be lost while TMDB is still fetching genres.
+        if (current.loading && film.tmdbId != null) {
+            job?.cancel()
+            card = current.copy(loading = false)
+        }
+        if (film.problem == null) {
+            action()
+            return
+        }
+        if (catalog == null || film.tmdbId == null || film.id != null) return
+        if (film.year == null) {
+            card = Card(film, false, "Без года выпуска нельзя точно определить источник")
+            return
+        }
+        card = Card(film, false, resolving = true)
         job = viewModelScope.launch {
-            card = try {
-                val match = film.matchSource(catalog.search(film.title))
-                if (match == null) Card(film, false, "Точное совпадение в источнике не найдено")
-                else Card(match, false)
+            val match = try {
+                film.matchSource(catalog.search(film.title))
             } catch (e: IOException) {
-                Card(film, false, e.explain())
+                card = Card(film, false, e.explain())
+                return@launch
             }
+            if (match == null) {
+                card = Card(film, false, "Точное совпадение в источнике не найдено")
+                return@launch
+            }
+            matches?.save(match)
+            card = Card(match, false)
+            action()
         }
     }
 

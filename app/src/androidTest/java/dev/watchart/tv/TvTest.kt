@@ -172,6 +172,50 @@ class TvTest {
         assertEquals(size, poster())
     }
 
+    @Test fun oneClickPlaybackAndCachedSeasons() {
+        val prefs = ui.activity.getSharedPreferences("testSourceMatches", Context.MODE_PRIVATE)
+        prefs.edit().clear().apply()
+        fun cache() = SourceMatches({ prefs.getString(it, null) }) { key, value ->
+            prefs.edit().putString(key, value).apply()
+        }
+        val series = film.copy(kind = Kind.Series)
+        val entry = series.copy(id = null, tmdbId = 42)
+        val media = object : MediaCatalog {
+            override suspend fun trending() = listOf(entry)
+            override suspend fun search(query: String) = trending()
+            override suspend fun details(film: Film) = film
+        }
+        var searches = 0
+        val plugin = object : Catalog by fake {
+            override suspend fun search(query: String): List<Film> {
+                searches++
+                return listOf(series)
+            }
+            override suspend fun seasons(film: Film) = mapOf(1 to 5)
+        }
+        var resolved: Long? = null
+        val model = Library(PlaybackSource { selected, _ ->
+            resolved = selected.id
+            null // Stop at the player boundary without opening a network connection.
+        }).apply { matches = cache() }
+        ui.setContent { Watchart(model, plugin, true, media = media) {} }
+        ui.onNodeWithText(entry.title).performClick()
+        ui.onNodeWithText("Смотреть").assertIsFocused()
+        ui.onNodeWithText("Сезоны").assertIsDisplayed()
+        assertEquals(0, searches)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.runOnIdle {
+            assertEquals(series.id, resolved)
+            assertEquals(1, searches)
+            model.matches = cache()
+        }
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText(entry.title).performClick()
+        ui.onNodeWithText("Сезоны").performClick()
+        ui.onNodeWithText("Сезон 1").assertIsDisplayed()
+        assertEquals(1, searches)
+    }
+
     @Test fun independentCatalogWithPluginOff() {
         val model = Library().apply { enablePlugin(false); query = "На" }
         val media = object : MediaCatalog {
