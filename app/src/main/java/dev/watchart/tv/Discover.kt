@@ -306,8 +306,9 @@ private fun Poster(url: String?, rating: Double?, id: Long?) {
 
 @Composable
 fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
-    hasKey: Boolean = true, findSource: () -> Unit = {}) {
-    val unmatched = card.film.tmdbId != null && card.film.id == null
+    hasKey: Boolean = true, catalog: Catalog? = null) {
+    val fromTmdb = card.film.tmdbId != null
+    val canPlay = model.pluginEnabled && if (fromTmdb) hasKey else card.film.problem == null
     val film = card.film
     val seasons = remember { FocusRequester() }
     val item = model.history.items.find { it.film.id == film.id }
@@ -393,9 +394,14 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
                 Box(Modifier.fillMaxWidth(.62f)) { ProgressLine(saved) }
                 Spacer(Modifier.height(14.dp))
             }
-            val notice = if (!model.pluginEnabled) "Для просмотра включите ${installedPlugin.name} в настройках плагинов"
-                else if (card.loading) "Загружаем карточку…" else if (unmatched && !hasKey) "Для просмотра добавьте ключ ${installedPlugin.name} в настройках"
-                else if (unmatched) card.error else film.problem ?: card.error
+            val notice = when {
+                !model.pluginEnabled -> "Для просмотра включите ${installedPlugin.name} в настройках плагинов"
+                fromTmdb && !hasKey -> "Для просмотра добавьте ключ ${installedPlugin.name} в настройках"
+                card.resolving -> "Ищем в ${installedPlugin.name}…"
+                card.loading -> "Загружаем карточку…"
+                fromTmdb -> card.error
+                else -> film.problem ?: card.error
+            }
             if (notice != null) Text(notice, Modifier.padding(bottom = 10.dp), color = Mint, fontSize = 16.sp)
             var eyeFocused by remember { mutableStateOf(false) }
             val eyeLabel = when {
@@ -414,20 +420,19 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
             Text(label,
                 Modifier.height(26.dp), color = Mint, fontSize = 15.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (model.pluginEnabled && unmatched && hasKey) {
-                    Action("Найти в ${installedPlugin.name}", Modifier.focusRequester(focus), primary = true, onClick = findSource)
-                }
-                if (model.pluginEnabled && film.problem == null) {
+                if (canPlay) {
                     val primary = if (!resume || saved == null) "Смотреть"
                         else if (saved.complete && film.kind == Kind.Series) "Далее"
                         else if (saved.complete) "Смотреть" else "Продолжить"
                     Action(primary, Modifier.focusRequester(focus), Icons.Default.PlayArrow, primary = true) {
-                        model.watch(resume)
+                        model.withSource(catalog) { model.watch(resume) }
                     }
-                    if (film.kind == Kind.Series && !card.loading)
-                        Action("Сезоны", Modifier.focusRequester(seasons)) { model.seasonsOpen = true }
+                    if (film.kind == Kind.Series && (fromTmdb || !card.loading))
+                        Action("Сезоны", Modifier.focusRequester(seasons)) {
+                            model.withSource(catalog) { model.seasonsOpen = true }
+                        }
                     if (saved != null && !(saved.complete && film.kind == Kind.Movie))
-                        Action(if (resume) "С начала" else "Продолжить") { model.watch(!resume) }
+                        Action(if (resume) "С начала" else "Продолжить") { model.withSource(catalog) { model.watch(!resume) } }
                 }
                 if (model.pluginEnabled && film.trailer != null) Action("Трейлер", icon = lineIcon(R.drawable.ic_trailer), onClick = model::trailer)
                 if (film.problem == null && model.history.enabled && !card.loading) {
@@ -438,12 +443,12 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
                 }
                 if (model.history.enabled && item?.showInContinue == true) Action("Убрать из «Продолжить просмотр»", Modifier.size(44.dp),
                     lineIcon(R.drawable.ic_delete), iconOnly = true) { deleting = true }
-                Action("Назад", if (!model.pluginEnabled || (film.problem != null && !(unmatched && hasKey))) Modifier.focusRequester(focus) else Modifier,
+                Action("Назад", if (!canPlay) Modifier.focusRequester(focus) else Modifier,
                     lineIcon(R.drawable.ic_back), onClick = model::back)
             }
         }
     }
-    LaunchedEffect(film.problem) {
+    LaunchedEffect(canPlay) {
         if (model.pluginEnabled && model.returnToSeasons && film.kind == Kind.Series && !card.loading && film.problem == null) {
             model.returnToSeasons = false
             seasons.requestFocus()

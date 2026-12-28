@@ -48,6 +48,10 @@ class MainActivity : ComponentActivity() {
         val app = applicationContext
         val preferences = getSharedPreferences("interface", MODE_PRIVATE)
         val pluginKey = "plugin.${installedPlugin.id}.enabled"
+        val matches = getSharedPreferences("matches.${installedPlugin.id}", MODE_PRIVATE)
+        library.matches = SourceMatches({ matches.getString(it, null) }) { key, value ->
+            matches.edit { putString(key, value) }
+        }
         library.enablePlugin(preferences.getBoolean(pluginKey, true))
         fun syncPreview(items: List<Watched>) {
             if (Build.VERSION.SDK_INT >= 26) HomePreview.enqueue(app, if (library.pluginEnabled) items else emptyList())
@@ -156,7 +160,7 @@ fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
                         targetState = true
                     } },
                     enter = fadeIn(tween(190)) + slideInHorizontally(tween(190)) { it / 45 }
-                ) { Details(card, model, options.resume, options.hints, hasKey) { model.findSource(catalog) } }
+                ) { Details(card, model, options.resume, options.hints, hasKey, catalog) }
                 model.historyOpen -> HistoryScreen(model, catalog, options.hints)
                 else -> Discover(model, catalog, hasKey, options.hints, search, media)
             }
