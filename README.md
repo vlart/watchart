@@ -1,4 +1,4 @@
-# Watchart 1.11.1 for Android TV
+# Watchart for Android TV
 
 ![Watchart banner](app/src/main/res/drawable-xhdpi/banner.png)
 
@@ -9,6 +9,12 @@ After you select Watch, Watchart shows a loading screen with the movie or series
 If the page does not respond or the player has not entered full screen after 15 seconds, choose Retry, Show page, or Back. In the manual browser view, you can use the Full screen button, the player's own full-screen control, or an external browser. Watchart does not modify the site's content.
 
 Version 1.1 updated the [icon](docs/watchart-icon.png), [TV banner](docs/watchart-banner.png), and header logo. If you already have Watchart 1.0 from this project, install the new APK as an update. You do not need to uninstall the existing app. To regenerate only the logo and banner, run `java art/Artwork.java brand` from the project root.
+
+## Catalog and episode previews
+
+With a TMDB key configured in Settings, both Watchart and Lab use TMDB for search, title details and episode previews. Open Seasons and move between episodes to see the still, title, runtime, rating and synopsis when available. Watchart fetches metadata once per season while the screen stays open. Selecting an episode starts playback.
+
+Both builds include a [Wikidata ID index](docs/009-wikidata.md). Each app installs its own private SQLite copy on first lookup. Watchart checks saved matches and this index before using a PoiskKino search at playback time. Some titles lack a reliable match. The optional scheduled ADB update targets Lab only.
 
 ## Local configuration
 
@@ -110,3 +116,19 @@ Watchart checks the position, color and Russian text of the visible button befor
 The app expects the PoiskKino response format. It identifies title types using `isSeries` and unambiguous `type` values. It uses HTTPS trailer links from `videos.trailers`. Rights to the content remain with their respective holders.
 
 The home screen includes original artwork for search suggestions. To regenerate it, run `java art/Artwork.java` from the project root.
+
+## WatchArt Lab developer commands
+
+Use Python 3.9+, JDK 17 and Android SDK 35 with Build Tools 35.0.0 and platform-tools. The helper prefers the local toolchain in `.tools/`, then the environment. Set `WATCHART_TV` in the environment or local `.env` to the authorized serial from `adb devices`. Network devices use `IP:port`.
+
+```sh
+python3 tools/lab.py build --offline
+python3 tools/lab.py install --offline
+python3 tools/lab.py diagnose
+python3 tools/lab.py play --resume-id 557806 --seconds 25
+```
+
+- **build** runs unit tests and assembles the Lab debug APK. Omit `--offline` for a fresh cache. Check `dist/lab-build.log` for details. The Lab and regular builds share the debug output path.
+- **install** includes build and checks the APK package before running `adb install -r`. It can stop a running Lab session. It does not launch playback.
+- **diagnose** reads the latest available startup trace from the running Lab process and the most recent local progress record. These can refer to different titles. TV log buffers can expire.
+- **play** sends one OK to the foreground Lab window. First focus Watch or Continue on the intended card. Playback can update history and continues after monitoring. Omit `--resume-id` for a timing-only test. The example ID is Suits. Use the source ID of the intended title. The command checks fullscreen and an advancing clock. With a resume ID it also compares saved season, episode and elapsed position against the previous record. Missing or inconsistent evidence returns a nonzero exit code. This is a consistency check, not proof of the exact initial frame or absence of on-screen errors.

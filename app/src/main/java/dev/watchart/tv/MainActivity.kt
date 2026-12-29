@@ -1,5 +1,9 @@
 package dev.watchart.tv
 
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewStartUpConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import android.os.Bundle
 import android.content.Intent
 import android.os.Build
@@ -27,44 +31,91 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 
+internal val installedPlugin: MediaPlugin = dev.watchart.poiskkino.PoiskKinoPlugin
+
 data class PlayerOptions(
     val hints: Boolean = true,
     val skipIntro: Boolean = false,
     val skipEnding: Boolean = false,
     val resume: Boolean = true,
     val customPanel: Boolean = true,
-    val saveHistory: Boolean = true
+    val saveHistory: Boolean = true,
+    val pluginEnabled: Boolean = true
 )
+
+@androidx.annotation.OptIn(WebViewCompat.ExperimentalAsyncStartUp::class)
+private fun warmUpWebView() {
+    val worker = Dispatchers.IO.asExecutor()
+    val config = WebViewStartUpConfig.Builder { task ->
+        worker.execute {
+            try {
+                task.run()
+            } catch (_: RuntimeException) {
+                // WebView may be unavailable. BrowserSession handles that on demand.
+                android.util.Log.w("WatchArtStartup", "warmup_unavailable")
+            }
+        }
+    }.build()
+    WebViewCompat.startUpWebView(config) { android.util.Log.i("WatchArtStartup", "warmup_done") }
+}
 
 class MainActivity : ComponentActivity() {
     private val library by viewModels<Library>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val resolver = MediaIdResolver(applicationContext)
+        library.localId = resolver::lookup
+        library.localTmdbId = resolver::tmdbId
+        if (packageName == "dev.watchart.tv.pluginlab") {
+            library.newTrace = { StartupTrace { android.util.Log.i("WatchArtStartup", it) } }
+        }
         val prefs = getSharedPreferences("catalog", MODE_PRIVATE)
         val app = applicationContext
-        library.history.attach(getSharedPreferences("history", MODE_PRIVATE)) { items ->
-            if (Build.VERSION.SDK_INT >= 26) HomePreview.enqueue(app, items)
-        }
-        val catalog = PoiskKino { prefs.getString("key", null).orEmpty() }
         val preferences = getSharedPreferences("interface", MODE_PRIVATE)
+        val pluginKey = "plugin.${installedPlugin.id}.enabled"
+        val matches = getSharedPreferences("matches.${installedPlugin.id}", MODE_PRIVATE)
+        library.matches = SourceMatches({ matches.getString(it, null) }) { key, value ->
+            matches.edit { putString(key, value) }
+        }
+        library.enablePlugin(preferences.getBoolean(pluginKey, true))
+        if (packageName == "dev.watchart.tv.pluginlab" && library.pluginEnabled && intent.action != Intent.ACTION_VIEW) {
+            warmUpWebView()
+        }
+        fun syncPreview(items: List<Watched>) {
+            if (Build.VERSION.SDK_INT >= 26) HomePreview.enqueue(app, if (library.pluginEnabled) items else emptyList())
+        }
+        library.history.attach(getSharedPreferences("history", MODE_PRIVATE), ::syncPreview)
+        val catalog = installedPlugin.catalog { prefs.getString("key", null).orEmpty() }
         if (Build.VERSION.SDK_INT >= 26 && savedInstanceState == null && intent.action == Intent.ACTION_VIEW) {
             library.history.continuing.firstOrNull { it.film.id?.let(HomePreview::link) == intent.data }?.let {
                 library.resumePreview(it.film, true)
             }
         }
         setContent {
+            var token by remember { mutableStateOf(prefs.getString("tmdb", "").orEmpty()) }
+            val tmdb = remember(token) { token.takeIf { it.isNotEmpty() }?.let(::Tmdb) }
             Watchart(library, catalog, prefs.contains("key"),
+                media = tmdb, saveTmdb = { value ->
+                    if (value != token) library.resetCatalog()
+                    prefs.edit { putString("tmdb", value.ifEmpty { null }) }
+                    token = value
+                },
                 initialOptions = PlayerOptions(
                     customPanel = preferences.getBoolean("customPanel", true),
                     hints = preferences.getBoolean("hints", true),
                     skipIntro = preferences.getBoolean("skipIntro", false),
                     skipEnding = preferences.getBoolean("skipEnding", false),
                     resume = preferences.getBoolean("resume", true),
+                    pluginEnabled = library.pluginEnabled,
                     saveHistory = library.history.enabled
                 ),
                 saveOptions = { options ->
+                    if (preferences.getBoolean(pluginKey, true) != options.pluginEnabled) {
+                        syncPreview(library.history.continuing)
+                    }
                     preferences.edit {
+                        putBoolean(pluginKey, options.pluginEnabled)
                         putBoolean("customPanel", options.customPanel)
                         putBoolean("hints", options.hints)
                         putBoolean("skipIntro", options.skipIntro)
@@ -80,14 +131,18 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
+    media: MediaCatalog? = null, saveTmdb: (String) -> Unit = {},
     initialOptions: PlayerOptions = PlayerOptions(), saveOptions: (PlayerOptions) -> Unit = {}, save: (String) -> Unit) {
+    LaunchedEffect(media) { media?.let(model::loadTrending) }
     var options by remember { mutableStateOf(initialOptions) }
     var hasKey by remember { mutableStateOf(configured) }
     var pending by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     val search = {
         keyboard?.hide()
-        if (!hasKey && model.query.isNotBlank()) {
+        if (media != null) model.search(media)
+        else if (!model.pluginEnabled) model.settings = true
+        else if (!hasKey && model.query.isNotBlank()) {
             pending = true
             model.settings = true
         } else model.search(catalog)
@@ -105,68 +160,95 @@ fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
             when {
                 page != null -> {
                     val context = androidx.compose.ui.platform.LocalContext.current
-                    val origins = remember { PlayerOrigins(context.getSharedPreferences("interface", 0)) }
+                    val origins = remember(page.player) {
+                        page.player?.let { PlayerOrigins(context.getSharedPreferences(it.originCache, 0), it.initialOrigin) }
+                    }
                     Browser(page, model::back, options, model, origins)
                 }
-                model.settings -> Settings(hasKey, options, model.history, onCancel = { pending = false; model.back() }) { newKey, updated ->
+                model.settings -> Settings(hasKey, media != null, pending, options, model.history, onCancel = { pending = false; model.back() }) { newKey, newToken, updated ->
                     keyboard?.hide()
                     options = updated
+                    model.enablePlugin(updated.pluginEnabled, preserveCatalog = media != null)
                     model.history.enable(updated.saveHistory)
                     saveOptions(updated)
                     if (newKey != null) {
                         save(newKey)
                         hasKey = newKey.isNotEmpty()
                     }
+                    if (newToken != null) {
+                        saveTmdb(newToken)
+                    }
                     model.settings = false
-                    if (pending && hasKey) model.search(catalog)
-                    if (newKey == "") model.back()
+                    if (newToken == null && pending && updated.pluginEnabled && hasKey) model.search(catalog)
+                    if (newKey == "" && media == null) model.back()
                     pending = false
                 }
-                card != null && model.seasonsOpen -> EpisodeScreen(card.film, model, catalog)
+                card != null && model.seasonsOpen -> EpisodeScreen(card.film, model, catalog.takeIf { hasKey }, media)
                 card != null -> AnimatedVisibility(
                     visibleState = remember { androidx.compose.animation.core.MutableTransitionState(false).apply {
                         targetState = true
                     } },
                     enter = fadeIn(tween(190)) + slideInHorizontally(tween(190)) { it / 45 }
-                ) { Details(card, model, options.resume, options.hints) }
-                model.historyOpen -> HistoryScreen(model, catalog, options.hints)
-                else -> Discover(model, catalog, hasKey, options.hints, search)
+                ) { Details(card, model, options.resume, options.hints, hasKey, catalog) }
+                model.historyOpen -> HistoryScreen(model, options.hints, media)
+                else -> Discover(model, catalog, hasKey, options.hints, search, media)
             }
         }
     }
 }
 
 @Composable
-private fun Settings(hasKey: Boolean, initialOptions: PlayerOptions, history: History, onCancel: () -> Unit, onSave: (String?, PlayerOptions) -> Unit) {
+private fun Settings(hasKey: Boolean, hasTmdb: Boolean, pending: Boolean, initialOptions: PlayerOptions, history: History, onCancel: () -> Unit, onSave: (String?, String?, PlayerOptions) -> Unit) {
     var options by remember { mutableStateOf(initialOptions) }
-    val keyHint = BuildConfig.KEY_BOT.takeIf { it.isNotEmpty() }
+    val keyHint = installedPlugin.keyBot.takeIf { it.isNotEmpty() }
         ?.let { " Получите его в Telegram у $it и введите здесь." }.orEmpty()
-    val site = BuildConfig.CATALOG_SITE.takeIf { it.isNotEmpty() }
+    val site = installedPlugin.catalogSite.takeIf { it.isNotEmpty() }
         ?.let { " (${java.net.URI(it).host})" }.orEmpty()
+    val tmdbField = remember { FocusRequester() }
+    var token by remember { mutableStateOf("") }
+    val plugin = remember { FocusRequester() }
     val saveButton = remember { FocusRequester() }
     val switches = remember { List(6) { FocusRequester() } }
     val field = remember { FocusRequester() }
     var key by remember { mutableStateOf("") }
     var invalid by remember { mutableStateOf(false) }
     val submit = {
-        val trimmed = key.trim()
-        invalid = trimmed.any { it.code !in 33..126 }
-        if (!invalid) onSave(trimmed.ifEmpty { null }, options)
+        val trimmed = if (options.pluginEnabled) key.trim() else ""
+        invalid = token.trim().any { it.code !in 33..126 } || trimmed.any { it.code !in 33..126 }
+        if (!invalid) onSave(trimmed.ifEmpty { null }, token.trim().ifEmpty { null }, options)
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(Modifier.width(800.dp).verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Настройки", color = White, fontSize = 30.sp, fontWeight = FontWeight.Normal)
-            SettingsGroup("Каталог")
-            Text(if (hasKey) "Ключ уже сохранён. Для замены введи новый ключ."
-                 else "Для поиска нужен ключ ПоискКино.$keyHint",
-                color = Muted, fontSize = 18.sp, lineHeight = 25.sp)
-            Entry(key, "Ключ API", Modifier.fillMaxWidth().focusRequester(field), true, { key = it }, submit)
+            SettingsGroup("Медиакаталог TMDB")
+            Text(if (hasTmdb) "Ключ TMDB сохранён. Поиск и карточки работают независимо от плагинов."
+                else "Для поиска и подборок TMDB добавьте API Read Access Token или API Key.",
+                color = Muted, fontSize = 16.sp)
+            Entry(token, "Ключ TMDB", Modifier.fillMaxWidth().focusRequester(tmdbField)
+                .focusProperties { down = plugin }, true, { token = it }, submit)
             if (invalid) Text("Введите ключ без пробелов", color = Mint, fontSize = 16.sp)
+            SettingsGroup("Плагины")
+            SettingsSwitch(installedPlugin.name,
+                if (options.pluginEnabled) "Источник просмотра и поиск без TMDB"
+                else "Просмотр отключён. Каталог TMDB работает отдельно.",
+                options.pluginEnabled, plugin, tmdbField, if (options.pluginEnabled) field else switches[0]) {
+                options = options.copy(pluginEnabled = it)
+            }
+            if (options.pluginEnabled) {
+                Text(if (hasKey) "Ключ уже сохранён. Для замены введи новый ключ."
+                     else "Для подключения нужен ключ ${installedPlugin.name}.$keyHint",
+                    color = Muted, fontSize = 18.sp, lineHeight = 25.sp)
+                Entry(key, "Ключ API", Modifier.fillMaxWidth().focusRequester(field).focusProperties { up = plugin },
+                    true, { key = it }, submit)
+            }
+            Text("WatchArt сверяет карточки TMDB с локальной базой Wikidata. Если совпадения нет, " +
+                "используется ПоискКино. Некоторые фильмы и сериалы могут быть недоступны в плеере.",
+                color = Muted, fontSize = 15.sp, lineHeight = 20.sp)
             val canSkip = android.os.Build.VERSION.SDK_INT >= 26
             SettingsGroup("Интерфейс")
             SettingsSwitch("Показывать подсказки", "Подсказки на главном экране, в истории и плеере", options.hints,
-                switches[0], field, if (canSkip) switches[1] else switches[3]) {
+                switches[0], if (options.pluginEnabled) field else plugin, if (canSkip) switches[1] else switches[3]) {
                 options = options.copy(hints = it)
             }
             SettingsGroup("Плеер")
@@ -204,13 +286,22 @@ private fun Settings(hasKey: Boolean, initialOptions: PlayerOptions, history: Hi
                         else confirm = true
                     }
                 }
-                if (hasKey) Action("Удалить ключ") { onSave("", options) }
+                if (options.pluginEnabled && hasKey) Action("Удалить ключ") { onSave("", null, options) }
             }
-            Text("Данные о фильмах и сериалах предоставлены ПоискКино$site.",
+            if (hasTmdb) Action("Удалить ключ TMDB") { onSave(null, "", options) }
+            Text("This product uses the TMDB API but is not endorsed or certified by TMDB.",
+                color = Muted, fontSize = 14.sp)
+            if (options.pluginEnabled) Text("Данные о фильмах и сериалах предоставлены ${installedPlugin.name}$site.",
                 color = Muted, fontSize = 14.sp)
         }
     }
-    LaunchedEffect(Unit) { field.requestFocus() }
+    LaunchedEffect(Unit) {
+        when {
+            !pending && !hasKey && !hasTmdb -> tmdbField.requestFocus()
+            initialOptions.pluginEnabled -> field.requestFocus()
+            else -> plugin.requestFocus()
+        }
+    }
 }
 
 @Composable

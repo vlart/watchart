@@ -1,0 +1,8 @@
+SELECT DISTINCT ?item ?imdb ?kind ?tmdb ?date WHERE {
+  ?item wdt:P577 ?date .
+  FILTER (?date >= "START"^^xsd:dateTime && ?date < "END"^^xsd:dateTime)
+  ?item wdt:P345 ?imdb .
+  VALUES (?property ?kind) { (wdt:P4947 "movie") (wdt:P4983 "series") }
+  ?item ?property ?tmdb .
+  FILTER NOT EXISTS { ?item p:P2603 ?existing }
+}

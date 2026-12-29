@@ -19,7 +19,7 @@ internal fun playerOrigin(input: String): String? {
 }
 
 // Only reuse an origin when it appears on the viewer. Never scan stored hosts.
-internal class PlayerOrigins(private val prefs: SharedPreferences, private val fallback: String = BuildConfig.PLAYER_ORIGIN) {
+internal class PlayerOrigins(private val prefs: SharedPreferences, private val fallback: String) {
     private val verified = prefs.getString("verifiedPlayers", prefs.getString("playerOrigin", null))
         .orEmpty().split(' ').mapNotNull(::playerOrigin).toMutableList()
     private val rejected = prefs.getStringSet("failedPlayers", emptySet()).orEmpty().mapNotNull {
@@ -52,4 +52,12 @@ internal class PlayerOrigins(private val prefs: SharedPreferences, private val f
             remove("pendingOrigin")
         }
     }
+}
+
+internal fun WebPlayer.secureViewer(url: String): String? {
+    if (!url.startsWith("http://")) return null
+    val uri = runCatching { URI(url) }.getOrNull() ?: return null
+    val origin = playerOrigin("https://${uri.rawAuthority}") ?: return null
+    if (origin != viewer && origin != alternateViewer) return null
+    return "https://" + url.removePrefix("http://")
 }

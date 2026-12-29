@@ -1,5 +1,7 @@
 package dev.watchart.tv
 
+import dev.watchart.poiskkino.*
+
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -10,6 +12,7 @@ import org.junit.Assert.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryTest {
+    private val Film.watchUrl get() = PoiskKinoPlugin.resolve(this, null)?.url
     private val movie = Film(507, "Пример", Kind.Movie)
     private val example = object : Catalog {
         override suspend fun search(query: String) = when (query) {

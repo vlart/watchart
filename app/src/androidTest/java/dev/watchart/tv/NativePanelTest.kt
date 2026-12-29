@@ -1,5 +1,7 @@
 package dev.watchart.tv
 
+import dev.watchart.poiskkino.*
+
 import android.view.KeyEvent.*
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
@@ -83,7 +85,7 @@ class NativePanelTest {
         assumeTrue(id != null && id > 0)
         val url = requireNotNull(Film(id, "Trial", Kind.Series).watchUrl)
         ui.setContent {
-            Browser(Page("Проверка переводов", url, true, series = true, resume = false,
+            Browser(Page("Проверка переводов", url, true, player = PoiskKinoPlugin.player, series = true, resume = false,
                 targetSeason = 3, targetEpisode = number), {})
         }
         val inst = InstrumentationRegistry.getInstrumentation()
@@ -157,7 +159,7 @@ class NativePanelTest {
         val id = InstrumentationRegistry.getArguments().getString("movieTracksId")?.toLongOrNull()
         assumeTrue(id != null && id > 0)
         val url = requireNotNull(Film(id, "Один дома", Kind.Movie).watchUrl)
-        ui.setContent { Browser(Page("Один дома", url, true, resume = false), {}) }
+        ui.setContent { Browser(Page("Один дома", url, true, player = PoiskKinoPlugin.player, resume = false), {}) }
         val inst = InstrumentationRegistry.getInstrumentation()
         fun key(code: Int) = inst.sendKeyDownUpSync(code)
         fun exists(matcher: SemanticsMatcher) = ui.onAllNodes(matcher)
@@ -209,7 +211,7 @@ class NativePanelTest {
         val id = InstrumentationRegistry.getArguments().getString("trialId")?.toLongOrNull()
         assumeTrue(id != null && id > 0)
         val url = requireNotNull(Film(id, "Trial", Kind.Series).watchUrl)
-        ui.setContent { Browser(Page("Проверка панели", url, true, series = true, resume = false), {}) }
+        ui.setContent { Browser(Page("Проверка панели", url, true, player = PoiskKinoPlugin.player, series = true, resume = false), {}) }
         fun key(code: Int) = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(code)
         fun waitFor(label: String) {
             ui.waitUntil(35000) { ui.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }

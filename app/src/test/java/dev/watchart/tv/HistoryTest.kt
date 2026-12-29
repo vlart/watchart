@@ -1,5 +1,7 @@
 package dev.watchart.tv
 
+import dev.watchart.poiskkino.*
+
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -7,6 +9,32 @@ import org.junit.Test
 class HistoryTest {
     private val film = Film(7, "Example", Kind.Series, 1990)
     private val progress = Progress(951.293465, 2799.15, 1, 2, "Original")
+
+    @Test fun restoredCardOpensAndResumesWithoutCatalog() {
+        val series = film.copy(description = "Описание", genres = listOf("Драма"), tmdbId = 42,
+            rating = 7.1, imdbRating = 7.5, tmdbRating = 7.3, trailer = "https://example.org/video")
+        val history = History().apply { record(series, progress, true) }
+        val model = Library()
+        model.history.restore(history.encode())
+        val entry = historyEntries(model.history.items).single()
+        model.selectHistory(entry.title.film, entry.episodeId)
+        assertEquals(Card(series, false), model.card)
+        assertEquals(EpisodeId(1, 2), model.selectedEpisode)
+        model.selectHistory(model.history.continuing.single().film)
+        assertNull(model.selectedEpisode)
+        model.watchFromCard(null, resume = true)
+        assertTrue(requireNotNull(model.page).resume)
+    }
+
+    @Test fun oldMovieCardNeedsOnlySavedIdForPlayback() {
+        val model = Library()
+        model.history.restore("""[{"id":7,"title":"Example","kind":"Movie","time":60,"length":900}]""")
+        val saved = model.history.continuing.single()
+        model.selectHistory(saved.film)
+        assertEquals(Card(Film(7, "Example", Kind.Movie), false), model.card)
+        model.watchFromCard(null, resume = true)
+        assertTrue(requireNotNull(model.page).resume)
+    }
 
     @Test fun removalBarWaitsBeforeFilling() {
         assertEquals(0f, holdFraction(0), 0f)

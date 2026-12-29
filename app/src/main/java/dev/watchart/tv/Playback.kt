@@ -4,6 +4,9 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.webkit.WebView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
@@ -17,10 +20,11 @@ import org.json.JSONObject
 internal class Playback(
     private val page: Page,
     private val previous: Progress?,
-    private val viewer: String = BuildConfig.VIEWER_ORIGIN,
-    private val player: String = BuildConfig.PLAYER_ORIGIN,
+    private val viewer: String = page.player?.viewer.orEmpty(),
+    private val player: String = page.player?.initialOrigin.orEmpty(),
     val panel: NativePanel? = null,
     private val suggest: ((String) -> Unit)? = null,
+    val trace: StartupTrace? = null,
     private val save: (Progress, Boolean) -> Unit
 ) {
     private var enabled = false
@@ -30,25 +34,36 @@ internal class Playback(
     private var accepted = false
     var sendingEnter = false
         private set
+    var canPrepareEarly by mutableStateOf(false)
+        private set
     var ready = false
         private set
     private var offer = false
     private var nextAvailable = false
     private var targetAt = 0L
     private var observed: Progress? = null
+    private var selectionConfirmed = false
     private var confirmed = page.targetEpisode == null
     private var matchedAt: Long? = null
     private var started = false
     private var seriesMatches = false
+    private val localResume = page.series && page.resume && page.targetEpisode == null &&
+        previous?.episode != null && previous.season != null && !previous.complete
+    private var restoring = localResume
+    val waitingForEpisode get() = restoring && !seriesMatches
     private var playing = false
+    private var startRequested = false
     private var frame: PlayerFrame? = null
 
     fun attach(web: WebView) {
+        val bridge = page.player ?: return
         if (!page.autoFullscreen || !page.url.startsWith("https://") ||
             viewer.isEmpty() ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        val viewers = setOf(viewer, BuildConfig.ALTERNATE_VIEWER_ORIGIN).filterTo(mutableSetOf()) { it.isNotEmpty() }
+        val viewers = setOf(viewer, bridge.alternateViewer).filterTo(mutableSetOf()) { it.isNotEmpty() }
+        fun asset(name: String) = web.context.assets.open("${bridge.assetDirectory}/$name")
+            .bufferedReader().use { it.readText() }
         if (suggest != null) {
             WebViewCompat.addWebMessageListener(web, "WatchartDiscovery", viewers) { view, message, source, main, _ ->
                 if (watching && main && !ready && !started && origin(view.url) in viewers &&
@@ -57,14 +72,15 @@ internal class Playback(
                     playerOrigin(message.data.orEmpty())?.takeIf { it != player && it !in viewers }?.let(suggest)
                 }
             }
-            val probe = web.context.assets.open("player-discovery.js").bufferedReader().use { it.readText() }
+            val probe = asset("player-discovery.js")
             WebViewCompat.addDocumentStartJavaScript(web, probe, setOf("*"))
         }
         if (player.isEmpty()) return
         val origins = setOf(player)
-        var script = web.context.assets.open("playback.js").bufferedReader().use { it.readText() }
+        var script = asset("playback.js")
+        if (trace != null) script = script.replace("/*diagnostics*/false", "true")
         if (panel != null) {
-            val code = web.context.assets.open("panel.js").bufferedReader().use { it.readText() }
+            val code = asset("panel.js")
             script = script.replace("/*panel*/null", "($code)(send, text, ${page.series})")
         }
         WebViewCompat.addWebMessageListener(web, "WatchartPlayback", origins) { view, message, source, main, reply ->
@@ -72,16 +88,29 @@ internal class Playback(
             if (message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
             val raw = message.data?.takeIf { it.length <= 16384 } ?: return@addWebMessageListener
             val data = runCatching { JSONObject(raw) }.getOrNull() ?: return@addWebMessageListener
-            if (data.has("panel")) {
+            if (data.has("firstFrame")) {
+                trace?.mark("video_frame")
+            } else if (data.has("panel")) {
                 if (controls === reply && arming) {
                     panel?.receive(data)
+                    if (panel?.active == true) trace?.mark("panel_ready")
                     if (data.optBoolean("translationStart") && view.hasWindowFocus()) frame?.panelToggle()
                 }
+            } else if (data.has("pausedAtStart")) {
+                val current = frame ?: return@addWebMessageListener
+                if (startRequested && controls === reply && canStart(current)) {
+                    startRequested = false
+                    trace?.mark("auto_play")
+                    current.panelToggle()
+                }
             } else if (data.has("confirmedEpisode")) {
+                if (restoring && data.optInt("confirmedSeason") == previous?.season &&
+                    data.optInt("confirmedEpisode") == previous.episode) selectionConfirmed = true
                 if (matchesTarget(data.optInt("confirmedSeason"), data.optInt("confirmedEpisode"))) confirmed = true
             } else if (data.has("focused")) {
                 if (!accepted && requested != null && data.optString("focused") == requested &&
                     controls === reply && view.hasFocus() && view.hasWindowFocus() && view.isShown) {
+                    trace?.mark(if (requested == "resume") "resume_confirmed" else "next_confirmed")
                     accepted = true
                     sendingEnter = true
                     try {
@@ -97,7 +126,15 @@ internal class Playback(
                 receive(data)
             }
         }
-        val selection = if (page.targetEpisode != null) "[${page.targetSeason ?: 0},${page.targetEpisode}]" else "null"
+        val selection = when {
+            page.targetEpisode != null -> "[${page.targetSeason ?: 0},${page.targetEpisode}]"
+            restoring && previous != null -> "[${previous.season},${previous.episode}]"
+            else -> "null"
+        }
+        if (restoring && previous != null) {
+            val bookmark = "{season:${previous.season},episode:${previous.episode},time:${previous.position},length:${previous.duration}}"
+            script = script.replace("/*bookmark*/null", bookmark)
+        }
         WebViewCompat.addDocumentStartJavaScript(web, script.replace("/*target*/null", selection), origins)
         enabled = true
     }
@@ -114,11 +151,15 @@ internal class Playback(
         if (data.optBoolean("switchingTranslation")) return
         if (panel?.active == true) panel.progress(data)
         ready = data.optBoolean("controls")
+        if (ready) trace?.mark("controls_ready")
         offer = data.optBoolean("resume")
+        if (offer) trace?.mark("resume_offer")
         nextAvailable = data.optBoolean("next")
         targetAt = SystemClock.uptimeMillis()
         seriesMatches = previous?.episode != null && previous.season != null &&
             data.optInt("episode") == previous.episode && data.optInt("season") == previous.season
+        if (seriesMatches) trace?.mark("saved_episode")
+        if (restoring && seriesMatches && data.optBoolean("playing")) selectionConfirmed = true
         if (!confirmed) {
             // Confirm from repeated player readings even if the one-shot acknowledgement was missed.
             if (!matchesTarget(data.optInt("season"), data.optInt("episode"))) {
@@ -130,13 +171,20 @@ internal class Playback(
             if (targetAt - since < 2200 && !data.optBoolean("playing")) return
             confirmed = true
         }
+        if (ready && page.canStartEarly(previous, offer, data.optBoolean("playing"))) {
+            canPrepareEarly = true
+        }
         val wasPlaying = playing
         playing = data.optBoolean("playing")
+        if (playing && !wasPlaying) trace?.mark("playing")
         if (playing != wasPlaying) frame?.playbackChanged(playing)
         if (playing || accepted && !offer && data.optDouble("time") >= 1.0) started = true
-        if (!started || (offer && page.targetEpisode == null)) return
+        if (!started || (offer && !localResume && page.targetEpisode == null)) return
+        if (waitingForEpisode || data.optBoolean("seekingBookmark")) return
+        restoring = false
         val progress = Progress.read(data) ?: return
         if (page.series && progress.episode == null) return
+        if (playing && progress.position > (observed?.position ?: Double.MAX_VALUE)) trace?.mark("clock_advancing")
         if (observed != progress || wasPlaying != playing) {
             observed = progress
             save(progress, !playing || progress.ended)
@@ -144,6 +192,37 @@ internal class Playback(
     }
 
     private var arming = false
+
+    fun focusPlayer() {
+        controls?.postMessage("focusPlayer")
+    }
+
+    private fun untouched(current: PlayerFrame) =
+        !current.userInput && (panel?.interaction ?: 0) == 0
+
+    private fun canStart(current: PlayerFrame) =
+        watching && frame === current && current.hasWindowFocus() && current.isShown &&
+            ready && confirmed && !playing && untouched(current) &&
+            !(offer && !localResume && page.resume && page.targetEpisode == null)
+
+    suspend fun startIfPaused(current: PlayerFrame) {
+        if (!enabled) return
+        // Never blindly toggle Space: the site may already be playing or buffering.
+        repeat(32) {
+            delay(250)
+            if (playing || !untouched(current)) return
+            if (it >= 4 && canStart(current)) {
+                startRequested = true
+                try {
+                    controls?.postMessage("checkPaused")
+                    delay(750)
+                } finally {
+                    startRequested = false
+                }
+                return
+            }
+        }
+    }
 
     suspend fun armPanel() {
         if (!enabled || panel == null) return
@@ -187,8 +266,17 @@ internal class Playback(
         return false
     }
 
+    suspend fun verifyEpisode(): Boolean {
+        if (!restoring || !enabled) return true
+        repeat(100) {
+            if (seriesMatches && selectionConfirmed) return true
+            delay(100)
+        }
+        return false
+    }
+
     suspend fun prepare(web: WebView) {
-        if (!enabled || !page.resume || accepted ||
+        if (!enabled || localResume || !page.resume || accepted ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         val deadline = SystemClock.uptimeMillis() + 4200
         val next = page.series && previous?.complete == true
@@ -213,4 +301,12 @@ internal class Playback(
             requested = null
         }
     }
+}
+
+
+// The player’s own resume button may restore a different episode. Series use local selection.
+internal fun Page.canStartEarly(previous: Progress?, offer: Boolean, playing: Boolean): Boolean {
+    if (!resume || previous == null) return true
+    if (series && previous.complete) return false
+    return series || offer || playing
 }

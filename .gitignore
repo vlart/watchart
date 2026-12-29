@@ -11,6 +11,8 @@ local.properties
 
 /dist/
 /ROADMAP.md
+/PROJECT_CONTEXT.md
+/docs/plugin-lab.md
 /graphify-out/
 
 # Local configuration, settings exports and packaged builds

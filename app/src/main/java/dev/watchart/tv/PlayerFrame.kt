@@ -24,6 +24,8 @@ private enum class Button { Play, Timeline, Previous, Next, Volume, Captions, Se
 
 internal class PlayerFrame @JvmOverloads constructor(context: Context, private val options: PlayerOptions = PlayerOptions()) : FrameLayout(context) {
     var onBack: () -> Unit = {}
+    var userInput = false
+        private set
     var custom = false
     fun panelToggle() = press(KEYCODE_SPACE)
     var series = false
@@ -495,6 +497,7 @@ internal class PlayerFrame @JvmOverloads constructor(context: Context, private v
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        if (event.action == ACTION_DOWN) userInput = true
         if (code == KEYCODE_BACK) {
             if (event.action == ACTION_UP && !event.isCanceled) back()
             return true

@@ -28,6 +28,7 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -38,18 +39,26 @@ private val suggestions = listOf(
 )
 
 @Composable
-fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, search: () -> Unit) {
+fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, search: () -> Unit, media: MediaCatalog? = null) {
     val field = remember { FocusRequester() }
     val settings = remember { FocusRequester() }
     val historyButton = remember { FocusRequester() }
-    val results = model.results
-    val home = results == Results.Home
+    val home = model.results == Results.Home
+    val results = if (home && media != null) model.trending else model.results
+    val available = media != null || model.pluginEnabled
+    val ideas = home && media == null
     val recent = home && model.history.continuing.isNotEmpty()
     val films = (results as? Results.Matches)?.films.orEmpty()
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     var artwork by remember(results) { mutableStateOf<Any?>(null) }
     Backdrop(artwork)
-    Column(Modifier.fillMaxSize().padding(top = 21.dp)) {
+    val scroll = rememberScrollState()
+    var postersFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(postersFocused, scroll.maxValue) {
+        if (scroll.maxValue != Int.MAX_VALUE) scroll.animateScrollTo(if (postersFocused) scroll.maxValue else 0)
+    }
+    val content = if (ideas || films.isNotEmpty()) Modifier.verticalScroll(scroll) else Modifier
+    Column(Modifier.fillMaxSize().then(content).padding(top = if (recent) 12.dp else 21.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 44.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.drawable.mark), null, Modifier.size(40.dp))
@@ -77,13 +86,19 @@ fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, 
             Action("Настройки", Modifier.size(40.dp).focusRequester(settings),
                 lineIcon(R.drawable.ic_settings), iconOnly = true) { model.settings = true }
         }
-        Spacer(Modifier.height(if (home && !recent) 26.dp else 16.dp))
-        if (home && !recent) {
+        Spacer(Modifier.height(if (recent) 10.dp else if (home) 26.dp else 16.dp))
+        if (available && home && !recent) {
             Text("Что посмотрим?", Modifier.padding(start = 44.dp), color = White,
                 fontSize = 38.sp, fontWeight = FontWeight.Medium, letterSpacing = (-1.2).sp)
             Spacer(Modifier.height(17.dp))
         }
-        Row(Modifier.padding(horizontal = 44.dp).width(if (home) 583.dp else 740.dp)
+        if (!available) {
+            Column(Modifier.padding(horizontal = 44.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Добавьте ключ TMDB или включите ${installedPlugin.name}", color = White, fontSize = 26.sp)
+                Action("Настроить плагины", Modifier.focusRequester(field).focusProperties { up = historyButton },
+                    primary = true) { model.settings = true }
+            }
+        } else Row(Modifier.padding(horizontal = 44.dp).width(if (home) 583.dp else 740.dp)
             .onFocusChanged { if (it.hasFocus) artwork = null }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Entry(model.query, "Название фильма или сериала", Modifier.weight(1f)
                 .focusRequester(field).focusProperties { up = if (home) historyButton else settings },
@@ -91,31 +106,31 @@ fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, 
             Voice { model.query = it; search() }
             Action("Найти", primary = true, onClick = search)
         }
-        Spacer(Modifier.height(if (recent) 15.dp else if (home) 34.dp else 22.dp))
-        if (recent) RecentRow(model, catalog, field, hints) { artwork = it.artwork }
+        Spacer(Modifier.height(if (recent) 9.dp else 22.dp))
+        if (recent) RecentRow(model, field, hints, media) { artwork = it.artwork }
         when {
-            home || films.isNotEmpty() -> {
+            !available -> Unit
+            ideas || films.isNotEmpty() -> {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 44.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (home) "Идеи для поиска" else "Результаты поиска",
+                    Text(if (ideas) "Идеи для поиска" else if (home) "В тренде за неделю · TMDB" else "Результаты поиска",
                         fontWeight = FontWeight.Normal, fontSize = 21.sp, color = White)
                     Spacer(Modifier.weight(1f))
                     if (!home) Text("${model.index + 1}  /  ${films.size}", color = Muted, fontSize = 15.sp)
                 }
-                val start = remember(results) { model.index }
+                val start = remember(results) { if (ideas) 0 else model.index.coerceIn(films.indices) }
                 val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
-                var restore by remember(results) { mutableStateOf(!home) }
-                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                var restore by remember(results) { mutableStateOf(!home || (media != null && model.recentId == null && model.restoreTrending)) }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val width = (maxWidth - 152.dp) / 5
-                    val height = minOf(width * 1.5f, maxHeight - if (recent) 63.dp else if (home) 80.dp else 104.dp).coerceAtLeast(1.dp)
-                    LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 15.dp)) {
-                        items(if (home) suggestions.size else films.size) { index ->
+                    LazyRow(Modifier.onFocusChanged { postersFocused = it.hasFocus }.focusGroup(),
+                        state = list, horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 8.dp)) {
+                        items(if (ideas) suggestions.size else films.size) { index ->
                             val film = films.getOrNull(index)
                             val title = film?.title ?: suggestions[index].first
                             val focus = remember { FocusRequester() }
                             var focused by remember { mutableStateOf(false) }
-                            val scale by animateFloatAsState(if (focused) 1.035f else 1f, tween(165), label = "art")
                             Column(Modifier.width(width).focusRequester(focus)
                                 .onFocusChanged {
                                     focused = it.isFocused
@@ -130,19 +145,22 @@ fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, 
                                     if (film == null) {
                                         model.query = title
                                         search()
-                                    } else model.select(film, catalog)
+                                    } else {
+                                        model.recentId = null
+                                        model.restoreTrending = home
+                                        model.select(film, media ?: catalog)
+                                    }
                                 }) {
-                                Box(Modifier.fillMaxWidth().height(height)
-                                    .graphicsLayer { scaleX = scale; scaleY = scale }
+                                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).testTag("poster-$index")
                                     .clip(Shape).background(Panel)
                                     .then(if (focused) Modifier.border(1.5.dp, White, Shape) else Modifier)) {
                                     if (film == null) Image(painterResource(suggestions[index].second),
                                         null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                    else Poster(film.thumb, film.rating, film.id)
+                                    else Poster(film.thumb, film.tmdbRating ?: film.rating, film.id ?: film.tmdbId)
                                 }
                                 Spacer(Modifier.height(11.dp))
                                 Text(title, color = White, fontSize = 16.sp,
-                                    fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, maxLines = 2, lineHeight = 19.sp,
+                                    fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, minLines = 2, maxLines = 2, lineHeight = 19.sp,
                                     overflow = TextOverflow.Ellipsis)
                                 if (film != null) Text(listOfNotNull(film.year, film.kind.label).joinToString("  ·  "),
                                     color = Muted, fontWeight = FontWeight.Light, fontSize = 14.sp, maxLines = 1)
@@ -150,11 +168,12 @@ fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, 
                             if (restore && index == start) LaunchedEffect(Unit) {
                                 focus.requestFocus()
                                 restore = false
+                                model.restoreTrending = false
                             }
                         }
                     }
                 }
-                if (home && !hasKey) Text("При первом поиске понадобится ключ API",
+                if (ideas && !hasKey) Text("При первом поиске понадобится ключ API",
                     Modifier.padding(start = 44.dp, bottom = 17.dp), color = Muted, fontSize = 14.sp)
             }
             else -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
@@ -167,21 +186,25 @@ fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, 
                 Spacer(Modifier.height(14.dp))
                 if (results is Results.Matches) Text("Попробуйте другое название или проверьте написание",
                     color = Muted, fontSize = 17.sp)
-                if (results is Results.Error && model.query.isNotBlank()) Action("Повторить", onClick = search)
+                if (home && media != null && results is Results.Error) Action("Повторить") {
+                    model.resetCatalog()
+                    model.loadTrending(media)
+                }
+                else if (results is Results.Error && model.query.isNotBlank()) Action("Повторить", onClick = search)
             }
         }
     }
-    LaunchedEffect(results) {
+    LaunchedEffect(model.results) {
         if (home && model.returnToHistoryButton) {
             model.returnToHistoryButton = false
             historyButton.requestFocus()
-        } else if (films.isEmpty() && results != Results.Loading &&
+        } else if ((home || films.isEmpty()) && model.results != Results.Loading && !model.restoreTrending &&
             !(recent && model.history.continuing.any { it.film.id == model.recentId })) field.requestFocus()
     }
 }
 
 @Composable
-private fun RecentRow(model: Library, catalog: Catalog, field: FocusRequester, hints: Boolean, preview: (Film) -> Unit) {
+private fun RecentRow(model: Library, field: FocusRequester, hints: Boolean, media: MediaCatalog?, preview: (Film) -> Unit) {
     val items = model.history.continuing
     val start = items.indexOfFirst { it.film.id == model.recentId }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = start.coerceAtLeast(0))
@@ -204,13 +227,13 @@ private fun RecentRow(model: Library, catalog: Catalog, field: FocusRequester, h
         if (hints && rowFocused) Text("Удерживайте OK 1 секунду, чтобы убрать", color = Muted, fontSize = 15.sp)
     }
     LazyRow(modifier = Modifier.onFocusChanged { rowFocused = it.hasFocus }.focusGroup(),
-        state = list, contentPadding = PaddingValues(horizontal = 44.dp, vertical = 11.dp),
+        state = list, contentPadding = PaddingValues(horizontal = 44.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         items(items.size, key = { items[it].film.id!! }) { i ->
             val focus = remember { FocusRequester() }
             HistoryCard(items[i], focus, field, preview, { removing = items[i] }) {
                 model.recentId = items[i].film.id
-                model.select(items[i].film, catalog)
+                model.selectHistory(items[i].film, media = media)
             }
             if (restore && i == start) LaunchedEffect(Unit) { focus.requestFocus(); restore = false }
         }
@@ -282,7 +305,10 @@ private fun Poster(url: String?, rating: Double?, id: Long?) {
 }
 
 @Composable
-fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean) {
+fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
+    hasKey: Boolean = true, catalog: Catalog? = null) {
+    val fromTmdb = card.film.tmdbId != null
+    val canPlay = model.pluginEnabled && (card.film.problem == null || fromTmdb && hasKey)
     val film = card.film
     val seasons = remember { FocusRequester() }
     val item = model.history.items.find { it.film.id == film.id }
@@ -327,7 +353,7 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(listOfNotNull(film.kind.label, film.year).joinToString("   ·   "), color = White,
                         fontSize = 16.sp, fontWeight = FontWeight.Light)
-                    for ((source, score) in listOf("КП" to film.rating, "IMDb" to film.imdbRating)) {
+                    for ((source, score) in listOf("TMDB" to film.tmdbRating, "КП" to film.rating, "IMDb" to film.imdbRating)) {
                         if (score == null) continue
                         Spacer(Modifier.width(6.dp))
                         Icon(Icons.Default.Star, null, Modifier.size(16.dp), tint = Mint)
@@ -368,7 +394,14 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean) {
                 Box(Modifier.fillMaxWidth(.62f)) { ProgressLine(saved) }
                 Spacer(Modifier.height(14.dp))
             }
-            val notice = if (card.loading) "Загружаем карточку…" else film.problem ?: card.error
+            val notice = when {
+                !model.pluginEnabled -> "Для просмотра включите ${installedPlugin.name} в настройках плагинов"
+                fromTmdb && !hasKey && !canPlay && !card.loading -> "Для просмотра добавьте ключ ${installedPlugin.name} в настройках"
+                card.resolving -> "Ищем в ${installedPlugin.name}…"
+                card.loading -> "Загружаем карточку…"
+                fromTmdb -> card.error
+                else -> film.problem ?: card.error
+            }
             if (notice != null) Text(notice, Modifier.padding(bottom = 10.dp), color = Mint, fontSize = 16.sp)
             var eyeFocused by remember { mutableStateOf(false) }
             val eyeLabel = when {
@@ -387,19 +420,19 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean) {
             Text(label,
                 Modifier.height(26.dp), color = Mint, fontSize = 15.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (film.problem == null) {
+                if (canPlay) {
                     val primary = if (!resume || saved == null) "Смотреть"
                         else if (saved.complete && film.kind == Kind.Series) "Далее"
                         else if (saved.complete) "Смотреть" else "Продолжить"
                     Action(primary, Modifier.focusRequester(focus), Icons.Default.PlayArrow, primary = true) {
-                        model.watch(resume)
+                        model.watchFromCard(catalog, resume)
                     }
-                    if (film.kind == Kind.Series && !card.loading)
-                        Action("Сезоны", Modifier.focusRequester(seasons)) { model.seasonsOpen = true }
-                    if (saved != null && !(saved.complete && film.kind == Kind.Movie))
-                        Action(if (resume) "С начала" else "Продолжить") { model.watch(!resume) }
                 }
-                if (film.trailer != null) Action("Трейлер", icon = lineIcon(R.drawable.ic_trailer), onClick = model::trailer)
+                if (model.pluginEnabled && film.kind == Kind.Series && (fromTmdb || !card.loading))
+                    Action("Сезоны", Modifier.focusRequester(seasons)) { model.seasonsOpen = true }
+                if (canPlay && saved != null && !(saved.complete && film.kind == Kind.Movie))
+                    Action(if (resume) "С начала" else "Продолжить") { model.watchFromCard(catalog, !resume) }
+                if (model.pluginEnabled && film.trailer != null) Action("Трейлер", icon = lineIcon(R.drawable.ic_trailer), onClick = model::trailer)
                 if (film.problem == null && model.history.enabled && !card.loading) {
                     Action(eyeLabel, Modifier.size(44.dp).onFocusChanged { eyeFocused = it.isFocused },
                         lineIcon(R.drawable.ic_watched), primary = marked, iconOnly = true) {
@@ -408,13 +441,13 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean) {
                 }
                 if (model.history.enabled && item?.showInContinue == true) Action("Убрать из «Продолжить просмотр»", Modifier.size(44.dp),
                     lineIcon(R.drawable.ic_delete), iconOnly = true) { deleting = true }
-                Action("Назад", if (film.problem != null) Modifier.focusRequester(focus) else Modifier,
+                Action("Назад", if (!canPlay) Modifier.focusRequester(focus) else Modifier,
                     lineIcon(R.drawable.ic_back), onClick = model::back)
             }
         }
     }
-    LaunchedEffect(film.problem) {
-        if (model.returnToSeasons && film.kind == Kind.Series && !card.loading && film.problem == null) {
+    LaunchedEffect(canPlay) {
+        if (model.pluginEnabled && model.returnToSeasons && film.kind == Kind.Series && (fromTmdb || !card.loading)) {
             model.returnToSeasons = false
             seasons.requestFocus()
         } else focus.requestFocus()

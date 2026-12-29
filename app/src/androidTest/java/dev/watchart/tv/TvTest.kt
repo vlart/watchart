@@ -1,5 +1,7 @@
 package dev.watchart.tv
 
+import dev.watchart.poiskkino.*
+
 import android.content.*
 import android.view.*
 import android.webkit.WebView
@@ -31,10 +33,46 @@ class TvTest {
         ui.waitForIdle()
     }
 
+    @Test fun bundledIndexResolvesMovieAndSeriesBothWays() = kotlinx.coroutines.runBlocking {
+        val resolver = MediaIdResolver(ui.activity.applicationContext)
+        for (title in listOf(Film(471, "Die Hard", Kind.Movie, tmdbId = 562),
+                Film(474700, "The Middle", Kind.Series, tmdbId = 1422))) {
+            assertEquals(title.id, resolver.lookup(title.copy(id = null)))
+            assertEquals(title.tmdbId, resolver.tmdbId(title.copy(tmdbId = null)))
+        }
+    }
+
+    // Opt-in real player check. The catalog and user history are never accessed.
+    @Test fun pluginEpisodePlayback() = verifyAutoplay("pluginSeriesId", EpisodeId(3, 6))
+
+    @Test fun pluginMoviePlayback() = verifyAutoplay("pluginMovieId", null)
+
+    private fun verifyAutoplay(argument: String, episode: EpisodeId?) {
+        val id = InstrumentationRegistry.getArguments().getString(argument)?.toLongOrNull()
+        org.junit.Assume.assumeTrue(id != null && id > 0)
+        val model = Library()
+        model.newTrace = { StartupTrace { android.util.Log.i("WatchArtTest", it) } }
+        val title = film.copy(id = id, title = "WatchArt",
+            kind = if (episode == null) Kind.Movie else Kind.Series)
+        ui.runOnIdle {
+            model.select(title, fake)
+            if (episode == null) model.watch(false) else model.playEpisode(episode)
+        }
+        ui.setContent { Watchart(model, fake, true) {} }
+        fun position() = ui.runOnIdle {
+            model.history.items.firstOrNull()?.progress?.takeIf { it.episodeId == episode }?.position
+        }
+        ui.waitUntil(60000) {
+            position() != null && ui.onAllNodesWithContentDescription("Пауза").fetchSemanticsNodes().isNotEmpty()
+        }
+        val first = requireNotNull(position())
+        ui.waitUntil(25000) { (position() ?: 0.0) >= first + 2.0 }
+    }
+
     @Test fun automaticPlayerChange() {
         val id = InstrumentationRegistry.getArguments().getString("originMovieId")?.toLongOrNull()
         org.junit.Assume.assumeTrue(id != null && id > 0)
-        val page = Page("Проверка", requireNotNull(film.copy(id = id).watchUrl), true)
+        val page = Page("Проверка", requireNotNull(film.copy(id = id).watchUrl), true, player = PoiskKinoPlugin.player)
         val prefs = ui.activity.getSharedPreferences("testOrigins", 0)
         prefs.edit().clear().apply()
         val origins = PlayerOrigins(prefs, "https://old.invalid")
@@ -47,18 +85,18 @@ class TvTest {
     @Test fun hiddenPlayerCache() {
         val prefs = ui.activity.getSharedPreferences("testOrigins", 0)
         prefs.edit().clear().apply()
-        val origins = PlayerOrigins(prefs)
+        val origins = PlayerOrigins(prefs, BuildConfig.PLAYER_ORIGIN)
         val good = "https://good.invalid"
         val bad = "https://bad.invalid"
         origins.record(good, true)
         origins.record(bad, false, 1000)
-        val restored = PlayerOrigins(prefs)
+        val restored = PlayerOrigins(prefs, BuildConfig.PLAYER_ORIGIN)
         assertEquals(good, restored.current)
         assertFalse(restored.allowed(bad, 2000))
         assertTrue(restored.allowed(bad, 901000))
         restored.record(bad, true)
-        assertTrue(PlayerOrigins(prefs).allowed(bad, 2000))
-        assertEquals(bad, PlayerOrigins(prefs).current)
+        assertTrue(PlayerOrigins(prefs, BuildConfig.PLAYER_ORIGIN).allowed(bad, 2000))
+        assertEquals(bad, PlayerOrigins(prefs, BuildConfig.PLAYER_ORIGIN).current)
         ui.setContent { Watchart(Library().apply { settings = true }, fake, true) {} }
         ui.onNodeWithText("Адрес плеера").assertDoesNotExist()
     }
@@ -69,7 +107,7 @@ class TvTest {
         key(KeyEvent.KEYCODE_DPAD_CENTER)
         ui.onNode(hasSetTextAction()).assertIsFocused().performTextInput("На")
         ui.runOnIdle { assertEquals("На", model.query) }
-        ui.onNode(hasSetTextAction()).performImeAction()
+        ui.onNode(hasSetTextAction() and isFocused()).performImeAction()
         ui.onNodeWithText("На орбите").assertIsFocused()
     }
 
@@ -105,10 +143,10 @@ class TvTest {
         var stored = false
         ui.setContent { Watchart(model, invalid, false) { stored = it.isNotEmpty() } }
         ui.onNodeWithText("Дюна").performClick()
-        ui.onNodeWithText("Настройки").assertIsDisplayed()
+        ui.onNodeWithText("Ключ API").assertIsDisplayed()
         key(KeyEvent.KEYCODE_DPAD_CENTER)
-        ui.onNode(hasSetTextAction()).performTextInput("dummy")
-        ui.onNode(hasSetTextAction()).performImeAction()
+        ui.onNode(hasSetTextAction() and isFocused()).performTextInput("dummy")
+        ui.onNode(hasSetTextAction() and isFocused()).performImeAction()
         ui.runOnIdle { assertTrue(stored) }
         ui.onNodeWithText("Загадка").performClick()
         ui.onNodeWithText("Неизвестно, фильм это или сериал").assertIsDisplayed()
@@ -116,6 +154,163 @@ class TvTest {
         ui.onNodeWithText("Трейлер").assertDoesNotExist()
         ui.onNodeWithText("Описание пока недоступно").assertIsDisplayed()
         ui.onNodeWithText("Назад").assertIsFocused()
+    }
+
+    @Test fun postersKeepSizeWithContinueWatching() {
+        val model = Library()
+        val media = object : MediaCatalog {
+            override suspend fun trending() = listOf(film.copy(title = "Постер"))
+            override suspend fun search(query: String) = trending()
+            override suspend fun details(film: Film) = film
+        }
+        ui.setContent { Watchart(model, fake, true, media = media) {} }
+        fun poster() = ui.onNodeWithTag("poster-0", useUnmergedTree = true)
+            .fetchSemanticsNode().size
+        val size = poster()
+        assertEquals(size.width * 1.5, size.height.toDouble(), 1.0)
+        ui.runOnIdle { model.history.record(film, Progress(60.0, 1500.0, null, null, ""), true) }
+        ui.onNodeWithText("Продолжить просмотр").assertIsDisplayed()
+        assertEquals(size, poster())
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Постер").assertIsFocused().assertIsDisplayed()
+        assertEquals(size, poster())
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        ui.runOnIdle { model.history.hideFromContinue(requireNotNull(film.id)) }
+        ui.onNodeWithText("Продолжить просмотр").assertDoesNotExist()
+        assertEquals(size, poster())
+    }
+
+    @Test fun oneClickPlaybackAndCachedSeasons() {
+        val prefs = ui.activity.getSharedPreferences("testSourceMatches", Context.MODE_PRIVATE)
+        prefs.edit().clear().apply()
+        fun cache() = SourceMatches({ prefs.getString(it, null) }) { key, value ->
+            prefs.edit().putString(key, value).apply()
+        }
+        val series = film.copy(kind = Kind.Series)
+        val entry = series.copy(id = null, tmdbId = 42)
+        val media = object : MediaCatalog {
+            override suspend fun trending() = listOf(entry)
+            override suspend fun search(query: String) = trending()
+            override suspend fun details(film: Film) = film.copy(seasons = mapOf(1 to 5))
+        }
+        var searches = 0
+        val plugin = object : Catalog by fake {
+            override suspend fun search(query: String): List<Film> {
+                searches++
+                return listOf(series)
+            }
+            override suspend fun seasons(film: Film): Map<Int, Int> = error("Unexpected plugin seasons")
+        }
+        var resolved: Long? = null
+        val model = Library(PlaybackSource { selected, _ ->
+            resolved = selected.id
+            null // Stop at the player boundary without opening a network connection.
+        }).apply { matches = cache() }
+        ui.setContent { Watchart(model, plugin, true, media = media) {} }
+        ui.onNodeWithText(entry.title).performClick()
+        ui.onNodeWithText("Смотреть").assertIsFocused()
+        ui.onNodeWithText("Сезоны").assertIsDisplayed()
+        assertEquals(0, searches)
+        ui.onNodeWithText("Сезоны").performClick()
+        ui.onNodeWithText("Сезон 1").assertIsDisplayed()
+        assertEquals(0, searches)
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText("Смотреть").performClick()
+        ui.runOnIdle {
+            assertEquals(series.id, resolved)
+            assertEquals(1, searches)
+            model.matches = cache()
+        }
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText(entry.title).performClick()
+        ui.onNodeWithText("Сезоны").performClick()
+        ui.onNodeWithText("Сезон 1").assertIsDisplayed()
+        assertEquals(1, searches)
+    }
+
+    @Test fun independentCatalogWithPluginOff() {
+        val model = Library().apply { enablePlugin(false); query = "На" }
+        val media = object : MediaCatalog {
+            val movie = film.copy(id = null, tmdbId = 42, rating = null, tmdbRating = 8.0)
+            override suspend fun trending() = listOf(movie)
+            override suspend fun search(query: String) = listOf(movie.copy(kind = Kind.Series, title = "Север"))
+            override suspend fun details(film: Film) = film.copy(description = "Описание из TMDB")
+        }
+        val disabled = object : Catalog {
+            override suspend fun search(query: String): List<Film> = error("Plugin search")
+            override suspend fun details(film: Film): Film = error("Plugin details")
+        }
+        ui.setContent { Watchart(model, disabled, false, media = media) {} }
+        ui.onNodeWithText("В тренде за неделю · TMDB").assertIsDisplayed()
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Описание из TMDB").assertIsDisplayed()
+        ui.onNodeWithText("TMDB 8.0").assertIsDisplayed()
+        ui.onNodeWithText("Смотреть").assertDoesNotExist()
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Север").assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Описание из TMDB").assertIsDisplayed()
+        ui.onNodeWithText("Сезоны").assertDoesNotExist()
+        ui.onNodeWithText("Назад").assertIsFocused()
+    }
+
+    @Test fun pluginTogglePreservesHistoryAndKey() {
+        val model = Library().apply { settings = true }
+        val progress = Progress(60.0, 1500.0, null, null, "")
+        model.history.record(film, progress, true)
+        var saved = true
+        ui.setContent {
+            Watchart(model, fake, true, saveOptions = { saved = it.pluginEnabled }) { fail("Key changed") }
+        }
+        val toggle = ui.onNodeWithText(installedPlugin.name)
+        fun save() {
+            ui.onNodeWithText("Сохранить").performScrollTo().requestFocus().assertIsFocused()
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+        }
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        toggle.assertIsFocused().assertIsOn()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        toggle.assertIsOff()
+        key(KeyEvent.KEYCODE_BACK)
+        ui.runOnIdle { assertTrue(saved && model.pluginEnabled) }
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        ui.onNodeWithContentDescription("Настройки").assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        toggle.assertIsFocused().assertIsOn()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        toggle.assertIsOff()
+        save()
+        ui.onNodeWithText("Настроить плагины").assertIsFocused()
+        ui.onNodeWithText("Найти").assertDoesNotExist()
+        ui.runOnIdle { assertFalse(saved || model.pluginEnabled) }
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText(film.title).assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Продолжить").assertDoesNotExist()
+        ui.onNodeWithText("Назад").assertIsFocused()
+        key(KeyEvent.KEYCODE_BACK)
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        toggle.assertIsOff().assertIsFocused()
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        toggle.assertIsOn()
+        save()
+        ui.onNodeWithText("Найти").assertIsDisplayed()
+        ui.runOnIdle {
+            assertTrue(saved && model.pluginEnabled)
+            assertEquals(progress, model.history.items.single().progress)
+        }
     }
 
     @Test fun savingHintsPreservesTheExistingKey() {
@@ -193,6 +388,35 @@ class TvTest {
         ui.runOnIdle { assertEquals(4, model.history.continuing.size) }
         ui.onNodeWithContentDescription("Снять отметку «Просмотрено»").performClick()
         ui.runOnIdle { assertEquals(5, model.history.continuing.size) }
+    }
+
+    @Test fun episodePreviewsFollowFocusAndReuseSeason() {
+        val series = film.copy(kind = Kind.Series, tmdbId = 42, seasons = mapOf(1 to 3, 2 to 4))
+        val requests = mutableListOf<Int>()
+        val media = object : MediaCatalog by Tmdb("unused") {
+            override suspend fun trending() = emptyList<Film>()
+            override suspend fun previews(seriesId: Long, season: Int): Map<Int, EpisodePreview> {
+                requests.add(season)
+                return (1..3).associateWith { EpisodePreview("S${season}E$it", null, null, 21, null) }
+            }
+        }
+        val model = Library().apply { selectHistory(series); seasonsOpen = true }
+        ui.setContent { Watchart(model, fake, false, media = media) {} }
+        fun preview(title: String) {
+            ui.waitUntil(3000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(title).assertIsDisplayed()
+        }
+        preview("S1E1")
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        preview("S1E2")
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        preview("S2E1")
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        preview("S1E1")
+        ui.runOnIdle { assertEquals(listOf(1, 2), requests) }
     }
 
     @Test fun episodeHistory() {
