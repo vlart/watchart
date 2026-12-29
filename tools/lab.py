@@ -47,7 +47,7 @@ def build(offline):
     if not package.startswith(f"package: name='{LAB}'"):
         raise SystemExit("Unexpected APK package. Installation blocked.")
     with zipfile.ZipFile(APK) as apk:
-        seed = ROOT / "app/src/lab/assets/media.db.gz"
+        seed = ROOT / "app/src/main/assets/media.db.gz"
         if "assets/media.db" not in apk.namelist() or apk.read("assets/media.db") != gzip.decompress(seed.read_bytes()):
             raise SystemExit("Missing or incorrect media index in Lab APK")
     suites = [ET.parse(p).getroot() for p in (ROOT / "app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")]

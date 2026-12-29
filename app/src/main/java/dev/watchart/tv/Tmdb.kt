@@ -8,7 +8,12 @@ import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 
+data class EpisodePreview(
+    val title: String?, val overview: String?, val still: String?, val minutes: Int?, val rating: Double?
+)
+
 interface MediaCatalog : Catalog {
+    suspend fun previews(seriesId: Long, season: Int): Map<Int, EpisodePreview> = emptyMap()
     suspend fun trending(): List<Film>
 }
 
@@ -35,6 +40,9 @@ internal class Tmdb(private val token: String) : MediaCatalog {
             connection.disconnect()
         }
     }
+
+    override suspend fun previews(seriesId: Long, season: Int) =
+        tmdbPreviews(request("tv/$seriesId/season/$season"), season)
 
     override suspend fun trending() = tmdbList(request("trending/all/week"))
     override suspend fun search(query: String) = tmdbList(request("search/multi",
@@ -71,6 +79,18 @@ private fun JSONObject.text(key: String) = (opt(key) as? String)?.trim()?.takeIf
 private fun JSONObject.image(key: String, size: String) =
     text(key)?.takeIf { it.matches(Regex("/[A-Za-z0-9_-]+\\.[a-zA-Z]+")) }
         ?.let { "https://image.tmdb.org/t/p/$size$it" }
+
+internal fun tmdbPreviews(data: JSONObject, season: Int): Map<Int, EpisodePreview> = buildMap {
+    val episodes = data.optJSONArray("episodes") ?: return@buildMap
+    for (i in 0 until episodes.length()) {
+        val row = episodes.optJSONObject(i) ?: continue
+        val number = row.optInt("episode_number")
+        if (row.optInt("season_number", -1) != season || number !in 1..100000) continue
+        put(number, EpisodePreview(row.text("name"), row.text("overview"), row.image("still_path", "w780"),
+            row.optInt("runtime").takeIf { it > 0 },
+            row.optDouble("vote_average").takeIf { it > 0 && it <= 10 }))
+    }
+}
 
 internal fun tmdbList(data: JSONObject): List<Film> {
     val results = data.optJSONArray("results") ?: throw CatalogFailure("Нет данных TMDB")

@@ -33,6 +33,15 @@ class TvTest {
         ui.waitForIdle()
     }
 
+    @Test fun bundledIndexResolvesMovieAndSeriesBothWays() = kotlinx.coroutines.runBlocking {
+        val resolver = MediaIdResolver(ui.activity.applicationContext)
+        for (title in listOf(Film(471, "Die Hard", Kind.Movie, tmdbId = 562),
+                Film(474700, "The Middle", Kind.Series, tmdbId = 1422))) {
+            assertEquals(title.id, resolver.lookup(title.copy(id = null)))
+            assertEquals(title.tmdbId, resolver.tmdbId(title.copy(tmdbId = null)))
+        }
+    }
+
     // Opt-in real player check. The catalog and user history are never accessed.
     @Test fun pluginEpisodePlayback() = verifyAutoplay("pluginSeriesId", EpisodeId(3, 6))
 
@@ -42,7 +51,8 @@ class TvTest {
         val id = InstrumentationRegistry.getArguments().getString(argument)?.toLongOrNull()
         org.junit.Assume.assumeTrue(id != null && id > 0)
         val model = Library()
-        val title = film.copy(id = id, title = "WatchArt Lab",
+        model.newTrace = { StartupTrace { android.util.Log.i("WatchArtTest", it) } }
+        val title = film.copy(id = id, title = "WatchArt",
             kind = if (episode == null) Kind.Movie else Kind.Series)
         ui.runOnIdle {
             model.select(title, fake)
@@ -378,6 +388,35 @@ class TvTest {
         ui.runOnIdle { assertEquals(4, model.history.continuing.size) }
         ui.onNodeWithContentDescription("Снять отметку «Просмотрено»").performClick()
         ui.runOnIdle { assertEquals(5, model.history.continuing.size) }
+    }
+
+    @Test fun episodePreviewsFollowFocusAndReuseSeason() {
+        val series = film.copy(kind = Kind.Series, tmdbId = 42, seasons = mapOf(1 to 3, 2 to 4))
+        val requests = mutableListOf<Int>()
+        val media = object : MediaCatalog by Tmdb("unused") {
+            override suspend fun trending() = emptyList<Film>()
+            override suspend fun previews(seriesId: Long, season: Int): Map<Int, EpisodePreview> {
+                requests.add(season)
+                return (1..3).associateWith { EpisodePreview("S${season}E$it", null, null, 21, null) }
+            }
+        }
+        val model = Library().apply { selectHistory(series); seasonsOpen = true }
+        ui.setContent { Watchart(model, fake, false, media = media) {} }
+        fun preview(title: String) {
+            ui.waitUntil(3000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(title).assertIsDisplayed()
+        }
+        preview("S1E1")
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        preview("S1E2")
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        preview("S2E1")
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        preview("S1E1")
+        ui.runOnIdle { assertEquals(listOf(1, 2), requests) }
     }
 
     @Test fun episodeHistory() {

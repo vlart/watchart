@@ -1,4 +1,4 @@
-# Watchart 1.11.1 for Android TV
+# Watchart for Android TV
 
 ![Watchart banner](app/src/main/res/drawable-xhdpi/banner.png)
 
@@ -9,6 +9,12 @@ After you select Watch, Watchart shows a loading screen with the movie or series
 If the page does not respond or the player has not entered full screen after 15 seconds, choose Retry, Show page, or Back. In the manual browser view, you can use the Full screen button, the player's own full-screen control, or an external browser. Watchart does not modify the site's content.
 
 Version 1.1 updated the [icon](docs/watchart-icon.png), [TV banner](docs/watchart-banner.png), and header logo. If you already have Watchart 1.0 from this project, install the new APK as an update. You do not need to uninstall the existing app. To regenerate only the logo and banner, run `java art/Artwork.java brand` from the project root.
+
+## Catalog and episode previews
+
+With a TMDB key configured in Settings, both Watchart and Lab use TMDB for search, title details and episode previews. Open Seasons and move between episodes to see the still, title, runtime, rating and synopsis when available. Watchart fetches metadata once per season while the screen stays open. Selecting an episode starts playback.
+
+Both builds include a [Wikidata ID index](docs/009-wikidata.md). Each app installs its own private SQLite copy on first lookup. Watchart checks saved matches and this index before using a PoiskKino search at playback time. Some titles lack a reliable match. The optional scheduled ADB update targets Lab only.
 
 ## Local configuration
 

@@ -222,8 +222,7 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
                     private var upgraded = false
 
                     private fun upgrade(view: WebView, request: WebResourceRequest): Boolean {
-                        if (upgraded || !request.isForMainFrame || request.method != "GET" ||
-                            context.packageName != "dev.watchart.tv.pluginlab") return false
+                        if (upgraded || !request.isForMainFrame || request.method != "GET") return false
                         val secure = page.player?.secureViewer(request.url.toString()) ?: return false
                         upgraded = true
                         trace?.mark("viewer_https")

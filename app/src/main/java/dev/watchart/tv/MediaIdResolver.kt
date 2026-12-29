@@ -9,7 +9,7 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Lab's private file can be replaced between lookups by the weekly export. */
+/** Each app opens its own private copy so the file can be replaced between lookups. */
 internal class MediaIdResolver(private val app: Context) {
     suspend fun lookup(film: Film) = lookup(film, reverse = false)
     suspend fun tmdbId(film: Film) = lookup(film, reverse = true)
