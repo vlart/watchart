@@ -1,4 +1,5 @@
 /.tools/
+/tools/tv-key/
 .gradle/
 .kotlin/
 .idea/
