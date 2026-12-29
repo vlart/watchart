@@ -64,10 +64,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val resolver = MediaIdResolver(applicationContext)
+        library.localId = resolver::lookup
+        library.localTmdbId = resolver::tmdbId
         if (packageName == "dev.watchart.tv.pluginlab") {
-            val resolver = MediaIdResolver(applicationContext)
-            library.localId = resolver::lookup
-            library.localTmdbId = resolver::tmdbId
             library.newTrace = { StartupTrace { android.util.Log.i("WatchArtStartup", it) } }
         }
         val prefs = getSharedPreferences("catalog", MODE_PRIVATE)
@@ -242,11 +242,9 @@ private fun Settings(hasKey: Boolean, hasTmdb: Boolean, pending: Boolean, initia
                 Entry(key, "Ключ API", Modifier.fillMaxWidth().focusRequester(field).focusProperties { up = plugin },
                     true, { key = it }, submit)
             }
-            if (androidx.compose.ui.platform.LocalContext.current.packageName == "dev.watchart.tv.pluginlab") {
-                Text("WatchArt сверяет карточки TMDB с локальной базой Wikidata. Если совпадения нет, " +
-                    "используется ПоискКино. Некоторые фильмы и сериалы могут быть недоступны в плеере.",
-                    color = Muted, fontSize = 15.sp, lineHeight = 20.sp)
-            }
+            Text("WatchArt сверяет карточки TMDB с локальной базой Wikidata. Если совпадения нет, " +
+                "используется ПоискКино. Некоторые фильмы и сериалы могут быть недоступны в плеере.",
+                color = Muted, fontSize = 15.sp, lineHeight = 20.sp)
             val canSkip = android.os.Build.VERSION.SDK_INT >= 26
             SettingsGroup("Интерфейс")
             SettingsSwitch("Показывать подсказки", "Подсказки на главном экране, в истории и плеере", options.hints,

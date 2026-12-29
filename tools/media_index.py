@@ -13,7 +13,7 @@ import tempfile
 import lab
 import wikidata
 
-ASSET = lab.ROOT / 'app/src/lab/assets/media.db.gz'
+ASSET = lab.ROOT / 'app/src/main/assets/media.db.gz'
 
 
 def export(directory):

@@ -33,6 +33,15 @@ class TvTest {
         ui.waitForIdle()
     }
 
+    @Test fun bundledIndexResolvesMovieAndSeriesBothWays() = kotlinx.coroutines.runBlocking {
+        val resolver = MediaIdResolver(ui.activity.applicationContext)
+        for (title in listOf(Film(471, "Die Hard", Kind.Movie, tmdbId = 562),
+                Film(474700, "The Middle", Kind.Series, tmdbId = 1422))) {
+            assertEquals(title.id, resolver.lookup(title.copy(id = null)))
+            assertEquals(title.tmdbId, resolver.tmdbId(title.copy(tmdbId = null)))
+        }
+    }
+
     // Opt-in real player check. The catalog and user history are never accessed.
     @Test fun pluginEpisodePlayback() = verifyAutoplay("pluginSeriesId", EpisodeId(3, 6))
 
@@ -42,7 +51,8 @@ class TvTest {
         val id = InstrumentationRegistry.getArguments().getString(argument)?.toLongOrNull()
         org.junit.Assume.assumeTrue(id != null && id > 0)
         val model = Library()
-        val title = film.copy(id = id, title = "WatchArt Lab",
+        model.newTrace = { StartupTrace { android.util.Log.i("WatchArtTest", it) } }
+        val title = film.copy(id = id, title = "WatchArt",
             kind = if (episode == null) Kind.Movie else Kind.Series)
         ui.runOnIdle {
             model.select(title, fake)

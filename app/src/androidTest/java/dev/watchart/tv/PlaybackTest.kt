@@ -58,11 +58,13 @@ class PlaybackTest {
 
     // A silent two-origin fixture with the same control labels as the TV.
     // Fulfill every request locally, including any browser-generated requests.
-    private fun trial(resume: Boolean, completed: Boolean = false, episode: Int = 1, target: Boolean = false): String {
+    private fun trial(resume: Boolean, completed: Boolean = false, episode: Int = 1,
+        target: Boolean = false, series: Boolean = true): String {
         val viewer = "https://viewer.invalid"
         val player = "https://player.invalid"
-        val last = Progress(if (completed) 996.0 else 120.0, 1000.0, 1, episode, "Test")
-        val page = Page("Test", viewer, true, series = true, resume = resume, player = PoiskKinoPlugin.player,
+        val last = Progress(if (completed) 996.0 else 120.0, 1000.0,
+            if (series) 1 else null, episode.takeIf { series }, "Test")
+        val page = Page("Test", viewer, true, series = series, resume = resume, player = PoiskKinoPlugin.player,
             targetSeason = if (target) 2 else null, targetEpisode = if (target) 3 else null)
         var observed: Progress? = null
         val monitor = Playback(page, last, viewer, player) { value, _ -> observed = value }
@@ -79,6 +81,16 @@ class PlaybackTest {
             <script>
             // Simulate playback while a stale resume prompt for a different episode remains visible.
             window.onmessage = e => {
+                if (e.data === 'startSavedEpisode') {
+                    // Simulate a matching cut that initially plays from the beginning.
+                    const video = document.createElement('video')
+                    Object.defineProperties(video, {
+                        readyState: {value: 4}, paused: {value: false}, duration: {value: 1000},
+                        currentTime: {value: 2, writable: true}
+                    })
+                    document.querySelector('.allplay').appendChild(video)
+                    return
+                }
                 if (e.data !== 'play') return
                 document.querySelector('input').setAttribute('aria-valuenow', '17')
                 document.querySelector('.allplay').classList.add('allplay--playing')
@@ -114,14 +126,17 @@ class PlaybackTest {
         ui.waitUntil(8000) { ui.runOnIdle { web.progress == 100 && web.title == "ready" && web.hasWindowFocus() } }
         if (target) assertTrue(runBlocking { withContext(Dispatchers.Main) { monitor.chooseEpisode() } })
         runBlocking { withContext(Dispatchers.Main) { monitor.prepare(web) } }
+        val localResume = series && resume && !completed
         val expected = resume && (!completed || episode == 1)
-        if (target) {
+        if (localResume) assertTrue(runBlocking { withContext(Dispatchers.Main) { monitor.verifyEpisode() } })
+        if (target || localResume) {
+            val command = if (localResume) "startSavedEpisode" else "play"
             ui.runOnIdle {
                 assertNull(observed)
-                web.evaluateJavascript("""document.querySelector('iframe').contentWindow.postMessage('play', '$player')""", null)
+                web.evaluateJavascript("""document.querySelector('iframe').contentWindow.postMessage('$command', '$player')""", null)
             }
-            ui.waitUntil(4500) { ui.runOnIdle { observed != null } }
-        } else if (expected) ui.waitUntil(4500) { ui.runOnIdle { observed != null } }
+        }
+        if (target || expected) ui.waitUntil(4500) { ui.runOnIdle { observed != null } }
         else Thread.sleep(400)
         return ui.runOnIdle {
             if (target) {
@@ -129,7 +144,7 @@ class PlaybackTest {
                 assertEquals(3, observed?.episode)
                 assertEquals(17.0, observed!!.position, 0.0)
             } else if (expected) {
-                assertEquals(if (completed) 2 else 1, observed?.episode)
+                assertEquals(if (completed) 2 else episode, observed?.episode)
                 assertEquals(if (completed) 2.0 else 120.0, observed!!.position, 0.0)
             } else assertNull(observed)
             val result = web.title.orEmpty()
@@ -139,7 +154,8 @@ class PlaybackTest {
     }
 
     @Test fun explicitEpisodeSelection() { assertEquals("ready", trial(false, target = true)) }
-    @Test fun resumeButtonReceivesEnter() { assertEquals("resume", trial(true)) }
+    @Test fun resumeButtonReceivesEnter() { assertEquals("resume", trial(true, series = false)) }
+    @Test fun seriesRestoresSavedEpisodeAndPosition() { assertEquals("ready", trial(true, episode = 3)) }
     @Test fun startOverIgnoresOffer() { assertEquals("ready", trial(false)) }
     @Test fun completedEpisodeUsesNext() { assertEquals("next", trial(true, true)) }
     @Test fun neverAdvanceAnUnrelatedEpisode() { assertEquals("ready", trial(true, true, 3)) }
