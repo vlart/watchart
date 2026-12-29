@@ -44,10 +44,26 @@ internal class Tmdb(private val token: String) : MediaCatalog {
         val type = if (film.kind == Kind.Movie) "movie" else "tv"
         val data = request("$type/${requireNotNull(film.tmdbId)}")
         if (data.optLong("id") != film.tmdbId) throw CatalogFailure("Карточка TMDB не найдена")
-        val genres = data.optJSONArray("genres")
-        return film.copy(genres = List(genres?.length() ?: 0) { genres?.optJSONObject(it)?.text("name") }.filterNotNull(),
-            description = film.description ?: data.text("overview"))
+        return tmdbDetails(film, data)
     }
+}
+
+internal fun tmdbDetails(film: Film, data: JSONObject): Film {
+    val genres = data.optJSONArray("genres")
+    val seasons = data.optJSONArray("seasons")
+    val sizes = buildMap {
+        if (film.kind == Kind.Series && seasons != null) for (i in 0 until seasons.length()) {
+            val row = seasons.optJSONObject(i) ?: continue
+            val number = row.optInt("season_number")
+            val count = row.optInt("episode_count")
+            if (number in 1..10000 && count in 1..100000) put(number, count)
+        }
+    }
+    return film.copy(
+        genres = List(genres?.length() ?: 0) { genres?.optJSONObject(it)?.text("name") }.filterNotNull().ifEmpty { film.genres },
+        description = film.description ?: data.text("overview"),
+        tmdbRating = data.optDouble("vote_average").takeIf { it > 0 && it <= 10 } ?: film.tmdbRating,
+        seasons = sizes.ifEmpty { film.seasons })
 }
 
 private fun JSONObject.text(key: String) = (opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
@@ -78,12 +94,29 @@ internal fun tmdbList(data: JSONObject): List<Film> {
     }
 }
 
-internal fun Film.matchSource(candidates: List<Film>): Film? {
-    if (year == null) return null
-    val match = candidates.singleOrNull {
+private fun Film.sourceCandidates(candidates: List<Film>, aliases: Boolean) =
+    candidates.filter {
         it.problem == null && it.kind == kind && it.year == year &&
-            (it.title.equals(title, true) || it.title.equals(originalTitle, true))
-    } ?: return null
-    return copy(id = match.id, rating = match.rating, imdbRating = match.imdbRating,
-        trailer = match.trailer, seasons = match.seasons)
+            (it.title.equals(title, true) || it.title.equals(originalTitle, true) ||
+                (aliases && originalTitle != null && originalTitle.equals(it.originalTitle, true)))
+    }
+
+internal suspend fun Film.findSource(catalog: Catalog, useOriginal: Boolean): Film? {
+    if (year == null) return null
+    val original = originalTitle?.takeIf { useOriginal && it.isNotBlank() && !it.equals(title, true) }
+    if (original != null) {
+        val hits = sourceCandidates(catalog.search(original), true)
+        if (hits.isNotEmpty()) return hits.singleOrNull()?.let { withSourceData(it) }
+    }
+    return matchSource(catalog.search(title), useOriginal)
 }
+
+internal fun Film.matchSource(candidates: List<Film>, aliases: Boolean = false): Film? {
+    if (year == null) return null
+    val match = sourceCandidates(candidates, aliases).singleOrNull() ?: return null
+    return withSourceData(match)
+}
+
+private fun Film.withSourceData(match: Film) =
+    copy(id = match.id, rating = match.rating, imdbRating = match.imdbRating,
+        trailer = match.trailer, seasons = seasons.ifEmpty { match.seasons })

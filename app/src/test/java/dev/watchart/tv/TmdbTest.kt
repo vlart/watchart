@@ -11,6 +11,16 @@ class TmdbTest {
         {"id":8,"media_type":"person"},{"id":9,"media_type":"tv","name":"Сериал","adult":true}
     ]}""")).single()
 
+    @Test fun seriesDetailsKeepRegularSeasonsAndSavedData() {
+        val series = Film(12, "Сериал", Kind.Series, tmdbId = 10)
+        val updated = tmdbDetails(series, JSONObject("""{"overview":"Описание","seasons":[
+            {"season_number":0,"episode_count":4},{"season_number":1,"episode_count":24},
+            {"season_number":2,"episode_count":0},{"season_number":3,"episode_count":22}]}"""))
+        assertEquals(mapOf(1 to 24, 3 to 22), updated.seasons)
+        assertEquals("Описание", updated.description)
+        assertEquals(updated, tmdbDetails(updated, JSONObject()))
+    }
+
     @Test fun catalogIdsCannotStartPlayback() {
         assertEquals(7L, movie.tmdbId)
         assertNull(movie.id)

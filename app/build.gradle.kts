@@ -17,6 +17,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     if (providers.gradleProperty("pluginLab").isPresent) {
+        sourceSets.getByName("debug").assets.srcDir("src/lab/assets")
         buildTypes.getByName("debug") {
             applicationIdSuffix = ".pluginlab"
             resValue("string", "app_label", "WatchArt Lab")

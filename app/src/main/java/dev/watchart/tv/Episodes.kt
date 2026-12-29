@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
-import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -193,7 +192,7 @@ private fun ProgressRow(title: String, subtitle: String, progress: Progress?, do
 }
 
 @Composable
-internal fun HistoryScreen(model: Library, catalog: Catalog, hints: Boolean) {
+internal fun HistoryScreen(model: Library, hints: Boolean, media: MediaCatalog?) {
     val rows = remember(model.history.items) { historyEntries(model.history.items) }
     var deleting by remember { mutableStateOf<HistoryEntry?>(null) }
     deleting?.let { entry ->
@@ -238,8 +237,7 @@ internal fun HistoryScreen(model: Library, catalog: Catalog, hints: Boolean) {
                             .focusProperties { if (i == 0) up = back },
                         entry = entry, remove = { model.historyKey = entry.key; deleting = entry }) {
                         model.historyKey = entry.key
-                        model.select(film, catalog)
-                        model.selectedEpisode = entry.position?.episodeId
+                        model.selectHistory(film, entry.position?.episodeId, media)
                     }
                     if (restore && i == start) LaunchedEffect(Unit) { focus.requestFocus(); restore = false }
                 }
@@ -249,30 +247,18 @@ internal fun HistoryScreen(model: Library, catalog: Catalog, hints: Boolean) {
 }
 
 @Composable
-internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog) {
-    val id = requireNotNull(film.id)
+internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog?) {
+    val id = film.id
     val item = model.history.items.find { it.film.id == id }
     val episodes = item?.episodes.orEmpty()
     val initial = model.selectedEpisode ?: item?.progress?.episodeId
     var season by remember(id) { mutableIntStateOf(initial?.season ?: -1) }
-    var sizes by remember(id) { mutableStateOf(film.seasons.ifEmpty { item?.film?.seasons.orEmpty() }) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val sizes = film.seasons.ifEmpty { item?.film?.seasons.orEmpty() }
+    val loading = model.card?.loading == true || model.refreshingHistory
+    val error = model.card?.error
     val back = remember { FocusRequester() }
     val tabs = remember { FocusRequester() }
     var restore by remember { mutableStateOf(true) }
-    LaunchedEffect(id) {
-        try {
-            if (!model.pluginEnabled) return@LaunchedEffect
-            val result = catalog.seasons(film)
-            if (result.isNotEmpty()) {
-                sizes = result
-                model.history.cacheSeasons(id,result)
-            }
-        } catch (failure: IOException) {
-            error = (failure as? CatalogFailure)?.reason ?: "Нет связи с каталогом"
-        } finally { loading = false }
-    }
     val seasons = (sizes.keys + episodes.keys.map { it.season }).sorted()
     val selected = season.takeIf { it in seasons } ?: seasons.firstOrNull()
     val known = episodes.keys.filter { it.season == selected }.map { it.number }
@@ -315,6 +301,7 @@ internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog) {
                 if (current && restore) LaunchedEffect(Unit) { tabs.requestFocus(); restore = false }
             }
         }
+        if (error != null) Text(error, color = Mint, fontSize = 15.sp)
         val done = if (item?.marked == true) numbers.size else episodes.count { it.key.season == selected && it.value.watched }
         Text(if (count == 0) "Только сохранённые серии" else "Просмотрено $done из ${numbers.size}   ·   OK — смотреть серию",
             color = Muted, fontSize = 15.sp)
@@ -327,7 +314,9 @@ internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog) {
                     val key = EpisodeId(selected, numbers[i])
                     val state = episodes[key]
                     ProgressRow("Серия ${key.number}", "", state?.progress, item?.marked == true || state?.watched == true,
-                        Modifier.focusProperties { if (i == 0) up = tabs }) { model.playEpisode(key) }
+                        Modifier.focusProperties { if (i == 0) up = tabs }) {
+                            model.withSource(catalog) { model.playEpisode(key) }
+                        }
                 }
             }
         }

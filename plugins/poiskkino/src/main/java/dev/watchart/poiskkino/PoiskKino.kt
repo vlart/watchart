@@ -50,6 +50,7 @@ fun parseFilm(json: JSONObject): Film = with(json) {
         },
         id = (opt("id") as? Number)?.toString()?.toLongOrNull(),
         title = text("name") ?: text("alternativeName") ?: text("enName") ?: "Без названия",
+        originalTitle = text("alternativeName"),
         kind = kind(),
         year = optInt("year").takeIf { it in 1..9999 },
         rating = optJSONObject("rating")?.optDouble("kp")?.takeIf { it > 0 && it <= 10 },
