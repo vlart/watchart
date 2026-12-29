@@ -107,7 +107,7 @@ fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, 
             Action("Найти", primary = true, onClick = search)
         }
         Spacer(Modifier.height(if (recent) 9.dp else 22.dp))
-        if (recent) RecentRow(model, catalog, field, hints) { artwork = it.artwork }
+        if (recent) RecentRow(model, field, hints, media) { artwork = it.artwork }
         when {
             !available -> Unit
             ideas || films.isNotEmpty() -> {
@@ -204,7 +204,7 @@ fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, 
 }
 
 @Composable
-private fun RecentRow(model: Library, catalog: Catalog, field: FocusRequester, hints: Boolean, preview: (Film) -> Unit) {
+private fun RecentRow(model: Library, field: FocusRequester, hints: Boolean, media: MediaCatalog?, preview: (Film) -> Unit) {
     val items = model.history.continuing
     val start = items.indexOfFirst { it.film.id == model.recentId }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = start.coerceAtLeast(0))
@@ -233,7 +233,7 @@ private fun RecentRow(model: Library, catalog: Catalog, field: FocusRequester, h
             val focus = remember { FocusRequester() }
             HistoryCard(items[i], focus, field, preview, { removing = items[i] }) {
                 model.recentId = items[i].film.id
-                model.select(items[i].film, catalog)
+                model.selectHistory(items[i].film, media = media)
             }
             if (restore && i == start) LaunchedEffect(Unit) { focus.requestFocus(); restore = false }
         }
@@ -308,7 +308,7 @@ private fun Poster(url: String?, rating: Double?, id: Long?) {
 fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
     hasKey: Boolean = true, catalog: Catalog? = null) {
     val fromTmdb = card.film.tmdbId != null
-    val canPlay = model.pluginEnabled && if (fromTmdb) hasKey else card.film.problem == null
+    val canPlay = model.pluginEnabled && (card.film.problem == null || fromTmdb && hasKey)
     val film = card.film
     val seasons = remember { FocusRequester() }
     val item = model.history.items.find { it.film.id == film.id }
@@ -396,7 +396,7 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
             }
             val notice = when {
                 !model.pluginEnabled -> "Для просмотра включите ${installedPlugin.name} в настройках плагинов"
-                fromTmdb && !hasKey -> "Для просмотра добавьте ключ ${installedPlugin.name} в настройках"
+                fromTmdb && !hasKey && !canPlay && !card.loading -> "Для просмотра добавьте ключ ${installedPlugin.name} в настройках"
                 card.resolving -> "Ищем в ${installedPlugin.name}…"
                 card.loading -> "Загружаем карточку…"
                 fromTmdb -> card.error
@@ -427,13 +427,11 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
                     Action(primary, Modifier.focusRequester(focus), Icons.Default.PlayArrow, primary = true) {
                         model.watchFromCard(catalog, resume)
                     }
-                    if (film.kind == Kind.Series && (fromTmdb || !card.loading))
-                        Action("Сезоны", Modifier.focusRequester(seasons)) {
-                            model.withSource(catalog) { model.seasonsOpen = true }
-                        }
-                    if (saved != null && !(saved.complete && film.kind == Kind.Movie))
-                        Action(if (resume) "С начала" else "Продолжить") { model.watchFromCard(catalog, !resume) }
                 }
+                if (model.pluginEnabled && film.kind == Kind.Series && (fromTmdb || !card.loading))
+                    Action("Сезоны", Modifier.focusRequester(seasons)) { model.seasonsOpen = true }
+                if (canPlay && saved != null && !(saved.complete && film.kind == Kind.Movie))
+                    Action(if (resume) "С начала" else "Продолжить") { model.watchFromCard(catalog, !resume) }
                 if (model.pluginEnabled && film.trailer != null) Action("Трейлер", icon = lineIcon(R.drawable.ic_trailer), onClick = model::trailer)
                 if (film.problem == null && model.history.enabled && !card.loading) {
                     Action(eyeLabel, Modifier.size(44.dp).onFocusChanged { eyeFocused = it.isFocused },
@@ -449,7 +447,7 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
         }
     }
     LaunchedEffect(canPlay) {
-        if (model.pluginEnabled && model.returnToSeasons && film.kind == Kind.Series && !card.loading && film.problem == null) {
+        if (model.pluginEnabled && model.returnToSeasons && film.kind == Kind.Series && (fromTmdb || !card.loading)) {
             model.returnToSeasons = false
             seasons.requestFocus()
         } else focus.requestFocus()

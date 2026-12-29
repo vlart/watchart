@@ -219,15 +219,30 @@ private fun BrowserSession(page: Page, close: () -> Unit, options: PlayerOptions
                         }
                     }
 
+                    private var upgraded = false
+
+                    private fun upgrade(view: WebView, request: WebResourceRequest): Boolean {
+                        if (upgraded || !request.isForMainFrame || request.method != "GET" ||
+                            context.packageName != "dev.watchart.tv.pluginlab") return false
+                        val secure = page.player?.secureViewer(request.url.toString()) ?: return false
+                        upgraded = true
+                        trace?.mark("viewer_https")
+                        view.loadUrl(secure)
+                        return true
+                    }
+
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-                        request.url.scheme !in listOf("https", "http")
+                        upgrade(view, request) || request.url.scheme !in listOf("https", "http")
 
                     @Suppress("OVERRIDE_DEPRECATION")
                     override fun shouldOverrideUrlLoading(view: WebView, url: String) =
                         url.toUri().scheme !in listOf("https", "http")
 
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (request.isForMainFrame) failure = true
+                        if (request.isForMainFrame && !upgrade(view, request)) {
+                            trace?.mark("web_error_${error.errorCode}")
+                            failure = true
+                        }
                     }
                     // HTTP responses including 404 are left to the site.
                 }

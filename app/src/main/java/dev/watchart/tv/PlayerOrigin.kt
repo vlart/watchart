@@ -53,3 +53,11 @@ internal class PlayerOrigins(private val prefs: SharedPreferences, private val f
         }
     }
 }
+
+internal fun WebPlayer.secureViewer(url: String): String? {
+    if (!url.startsWith("http://")) return null
+    val uri = runCatching { URI(url) }.getOrNull() ?: return null
+    val origin = playerOrigin("https://${uri.rawAuthority}") ?: return null
+    if (origin != viewer && origin != alternateViewer) return null
+    return "https://" + url.removePrefix("http://")
+}

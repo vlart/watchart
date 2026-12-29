@@ -183,7 +183,7 @@ class TvTest {
         val media = object : MediaCatalog {
             override suspend fun trending() = listOf(entry)
             override suspend fun search(query: String) = trending()
-            override suspend fun details(film: Film) = film
+            override suspend fun details(film: Film) = film.copy(seasons = mapOf(1 to 5))
         }
         var searches = 0
         val plugin = object : Catalog by fake {
@@ -191,7 +191,7 @@ class TvTest {
                 searches++
                 return listOf(series)
             }
-            override suspend fun seasons(film: Film) = mapOf(1 to 5)
+            override suspend fun seasons(film: Film): Map<Int, Int> = error("Unexpected plugin seasons")
         }
         var resolved: Long? = null
         val model = Library(PlaybackSource { selected, _ ->
@@ -203,7 +203,11 @@ class TvTest {
         ui.onNodeWithText("Смотреть").assertIsFocused()
         ui.onNodeWithText("Сезоны").assertIsDisplayed()
         assertEquals(0, searches)
-        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Сезоны").performClick()
+        ui.onNodeWithText("Сезон 1").assertIsDisplayed()
+        assertEquals(0, searches)
+        key(KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithText("Смотреть").performClick()
         ui.runOnIdle {
             assertEquals(series.id, resolved)
             assertEquals(1, searches)

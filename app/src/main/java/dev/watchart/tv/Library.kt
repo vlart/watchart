@@ -26,7 +26,10 @@ data class Page(val title: String, val url: String, val autoFullscreen: Boolean 
 class Library(private val source: PlaybackSource = installedPlugin) : ViewModel() {
     internal val history = History()
     internal var newTrace: (() -> StartupTrace)? = null
+    internal var localId: (suspend (Film) -> Long?)? = null
+    internal var localTmdbId: (suspend (Film) -> Long?)? = null
     private var cachedMatch = false
+    private var indexed = false
     internal var matches: SourceMatches? = null
     var pluginEnabled by mutableStateOf(true)
         private set
@@ -116,16 +119,26 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
             else pluginEnabled && (film.id ?: 0L) > 0
         selectedEpisode = null
         val selected = if (catalog is MediaCatalog && pluginEnabled) matches?.restore(film) ?: film else film
+        indexed = false
         cachedMatch = catalog is MediaCatalog && film.id == null && selected.id != null
         card = Card(selected, valid)
         if (!valid) return
         job = viewModelScope.launch {
+            val resolved = if (catalog is MediaCatalog && pluginEnabled) localMatch(selected) else selected
+            if (resolved !== selected) card = Card(resolved, true)
             try {
-                card = Card(catalog.details(selected), false)
+                card = Card(catalog.details(resolved), false)
             } catch (e: IOException) {
-                card = Card(selected, false, e.explain())
+                card = Card(resolved, false, e.explain())
             }
         }
+    }
+
+    private suspend fun localMatch(film: Film): Film {
+        if (film.id != null || film.kind == Kind.Unknown || (film.tmdbId ?: 0) <= 0) return film
+        val id = localId?.invoke(film)?.takeIf { it > 0 } ?: return film
+        indexed = true
+        return film.copy(id = id)
     }
 
     internal fun watchFromCard(catalog: Catalog?, resume: Boolean) {
@@ -135,6 +148,7 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
         trace?.mark(if (resume) "watch" else "start_over")
         trace?.mark(when {
             current.film.id == null -> "lookup"
+            indexed -> "index_hit"
             cachedMatch -> "cache_hit"
             else -> "known_id"
         })
@@ -157,16 +171,31 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
             action()
             return
         }
-        if (catalog == null || film.tmdbId == null || film.id != null) return
-        if (film.year == null) {
+        if (film.tmdbId == null || film.id != null) return
+        if (film.year == null && !current.loading) {
             trace?.mark("missing_year")
             card = Card(film, false, "Без года выпуска нельзя точно определить источник")
             return
         }
         card = Card(film, false, resolving = true)
         job = viewModelScope.launch {
+            // OK may have cancelled the pending index lookup along with TMDB details.
+            if (current.loading) {
+                val resolved = localMatch(film)
+                if (resolved.problem == null) {
+                    trace?.mark("index_hit")
+                    card = Card(resolved, false)
+                    action()
+                    return@launch
+                }
+            }
+            if (catalog == null || film.year == null) {
+                card = Card(film, false, "Для поиска нужны год выпуска и ключ ПоискКино")
+                return@launch
+            }
+            trace?.mark("fallback")
             val match = try {
-                film.matchSource(catalog.search(film.title))
+                film.findSource(catalog, useOriginal = localId != null)
             } catch (e: IOException) {
                 trace?.mark("lookup_error")
                 card = Card(film, false, e.explain())
@@ -183,9 +212,35 @@ class Library(private val source: PlaybackSource = installedPlugin) : ViewModel(
         }
     }
 
+    internal var refreshingHistory by mutableStateOf(false)
+        private set
+
+    internal fun selectHistory(film: Film, episode: EpisodeId? = null, media: MediaCatalog? = null) {
+        job?.cancel()
+        indexed = false
+        cachedMatch = false
+        selectedEpisode = episode
+        card = Card(film, false)
+        refreshingHistory = false
+        if (media == null || film.kind != Kind.Series && film.description != null) return
+        refreshingHistory = true
+        job = viewModelScope.launch {
+            try {
+                val id = film.tmdbId ?: localTmdbId?.invoke(film) ?: return@launch
+                val updated = media.details(film.copy(tmdbId = id))
+                history.cacheDetails(updated)
+                card = Card(updated, false)
+            } catch (_: IOException) {
+                // Keep the local card and saved episodes available offline.
+            } finally {
+                refreshingHistory = false
+            }
+        }
+    }
+
     internal fun resumePreview(film: Film, resume: Boolean) {
         if (!pluginEnabled) return
-        card = Card(film, false)
+        selectHistory(film)
         watch(resume)
     }
 

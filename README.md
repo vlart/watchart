@@ -110,3 +110,19 @@ Watchart checks the position, color and Russian text of the visible button befor
 The app expects the PoiskKino response format. It identifies title types using `isSeries` and unambiguous `type` values. It uses HTTPS trailer links from `videos.trailers`. Rights to the content remain with their respective holders.
 
 The home screen includes original artwork for search suggestions. To regenerate it, run `java art/Artwork.java` from the project root.
+
+## WatchArt Lab developer commands
+
+Use Python 3.9+, JDK 17 and Android SDK 35 with Build Tools 35.0.0 and platform-tools. The helper prefers the local toolchain in `.tools/`, then the environment. Set `WATCHART_TV` in the environment or local `.env` to the authorized serial from `adb devices`. Network devices use `IP:port`.
+
+```sh
+python3 tools/lab.py build --offline
+python3 tools/lab.py install --offline
+python3 tools/lab.py diagnose
+python3 tools/lab.py play --resume-id 557806 --seconds 25
+```
+
+- **build** runs unit tests and assembles the Lab debug APK. Omit `--offline` for a fresh cache. Check `dist/lab-build.log` for details. The Lab and regular builds share the debug output path.
+- **install** includes build and checks the APK package before running `adb install -r`. It can stop a running Lab session. It does not launch playback.
+- **diagnose** reads the latest available startup trace from the running Lab process and the most recent local progress record. These can refer to different titles. TV log buffers can expire.
+- **play** sends one OK to the foreground Lab window. First focus Watch or Continue on the intended card. Playback can update history and continues after monitoring. Omit `--resume-id` for a timing-only test. The example ID is Suits. Use the source ID of the intended title. The command checks fullscreen and an advancing clock. With a resume ID it also compares saved season, episode and elapsed position against the previous record. Missing or inconsistent evidence returns a nonzero exit code. This is a consistency check, not proof of the exact initial frame or absence of on-screen errors.

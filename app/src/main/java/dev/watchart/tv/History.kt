@@ -70,6 +70,9 @@ internal data class Watched(
 
     fun json() = (progress?.json() ?: JSONObject()).put("marked", marked).put("id", film.id).put("title", film.title)
         .put("kind", film.kind.name).put("year", film.year).put("poster", film.thumb ?: film.poster)
+        .put("description", film.description).put("genres", JSONArray(film.genres)).put("trailer", film.trailer)
+        .put("tmdbId", film.tmdbId).put("tmdbRating", film.tmdbRating)
+        .put("rating", film.rating).put("imdbRating", film.imdbRating)
         .put("hiddenFromContinue", hiddenFromContinue)
         .put("backdrop", film.backdrop).put("updated", updated)
         .put("seasonsInfo", JSONArray().apply {
@@ -91,7 +94,9 @@ internal data class Watched(
             val kind = Kind.entries.firstOrNull { it.name == data.optString("kind") && it != Kind.Unknown } ?: return null
             val marked = data.optBoolean("marked")
             val progress = Progress.read(data)
-            fun art(key: String) = data.optString(key).takeIf { it.startsWith("https://") }
+            fun https(key: String) = data.optString(key).takeIf { it.startsWith("https://") }
+            fun rating(key: String) = data.optDouble(key).takeIf { it > 0 && it <= 10 }
+            val genres = data.optJSONArray("genres")
             val episodes = mutableMapOf<EpisodeId, EpisodeState>()
             if (kind == Kind.Series) {
                 // Version 1.9 retained only the latest known episode.
@@ -108,7 +113,11 @@ internal data class Watched(
             }
             if (progress == null && !marked && episodes.values.none { it.watched }) return null
             return Watched(Film(id, title, kind, data.optInt("year").takeIf { it > 0 },
-                poster = art("poster"), thumb = art("poster"), backdrop = art("backdrop"), seasons = data.seasonSizes()), progress, data.optLong("updated"), episodes, marked,
+                poster = https("poster"), thumb = https("poster"), backdrop = https("backdrop"), seasons = data.seasonSizes(),
+                description = data.optString("description").takeIf { it.isNotBlank() }, trailer = https("trailer"),
+                genres = genres?.let { list -> List(list.length()) { list.optString(it) } }.orEmpty(),
+                tmdbId = data.optLong("tmdbId").takeIf { it > 0 }, tmdbRating = rating("tmdbRating"),
+                rating = rating("rating"), imdbRating = rating("imdbRating")), progress, data.optLong("updated"), episodes, marked,
                 data.optBoolean("hiddenFromContinue"))
         }
     }
@@ -178,11 +187,10 @@ internal class History {
         persist()
     }
 
-    fun cacheSeasons(id: Long, sizes: Map<Int, Int>) {
-        if (!enabled || sizes.isEmpty()) return
-        val item = items.find { it.film.id == id } ?: return
-        if (item.film.seasons == sizes) return
-        replace(item.copy(film = item.film.copy(seasons = sizes)))
+    fun cacheDetails(film: Film) {
+        if (!enabled) return
+        val item = items.find { it.film.id == film.id } ?: return
+        if (item.film != film) replace(item.copy(film = film))
     }
 
     private fun replace(updated: Watched) {
