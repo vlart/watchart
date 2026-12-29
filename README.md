@@ -21,7 +21,6 @@ test -e .env || cp .env.example .env
 | Variable | Purpose |
 | --- | --- |
 | `WATCHART_SEARCH_URL` | HTTPS search URL template with one `{query}` placeholder. The app encodes the query as UTF-8. |
-| `WATCHART_SEASONS_URL` | HTTPS season list template on the catalog host with an `{id}` placeholder. Return movieId, number and episodesCount in docs. |
 | `WATCHART_DETAILS_URL` | HTTPS title details URL template with an `{id}` placeholder. |
 | `WATCHART_FILM_URL`, `WATCHART_SERIES_URL` | Separate HTTPS viewing page templates with an `{id}` placeholder. |
 | `WATCHART_ALTERNATE_VIEWER_ORIGIN` | Optional second exact HTTPS origin when the viewer redirects to a different trusted domain. The embedded player origin must still match. |

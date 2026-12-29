@@ -191,7 +191,6 @@ class TvTest {
                 searches++
                 return listOf(series)
             }
-            override suspend fun seasons(film: Film): Map<Int, Int> = error("Unexpected plugin seasons")
         }
         var resolved: Long? = null
         val model = Library(PlaybackSource { selected, _ ->

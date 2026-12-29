@@ -263,7 +263,7 @@ internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog?) {
     val selected = season.takeIf { it in seasons } ?: seasons.firstOrNull()
     val known = episodes.keys.filter { it.season == selected }.map { it.number }
     val count = sizes[selected] ?: 0
-    val numbers = remember(selected,count,known) { (1..count).toList() + known.filter { it > count }.sorted() }
+    val numbers = remember(count, known) { episodeNumbers(count, known) }
     if (film.backdrop != null) AsyncImage(film.backdrop, null, Modifier.fillMaxSize(),
         contentScale = ContentScale.Crop, alpha = .25f)
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Night.copy(.15f), Night)))
