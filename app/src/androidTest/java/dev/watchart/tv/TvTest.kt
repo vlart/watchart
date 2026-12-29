@@ -380,6 +380,35 @@ class TvTest {
         ui.runOnIdle { assertEquals(5, model.history.continuing.size) }
     }
 
+    @Test fun episodePreviewsFollowFocusAndReuseSeason() {
+        val series = film.copy(kind = Kind.Series, tmdbId = 42, seasons = mapOf(1 to 3, 2 to 4))
+        val requests = mutableListOf<Int>()
+        val media = object : MediaCatalog by Tmdb("unused") {
+            override suspend fun trending() = emptyList<Film>()
+            override suspend fun previews(seriesId: Long, season: Int): Map<Int, EpisodePreview> {
+                requests.add(season)
+                return (1..3).associateWith { EpisodePreview("S${season}E$it", null, null, 21, null) }
+            }
+        }
+        val model = Library().apply { selectHistory(series); seasonsOpen = true }
+        ui.setContent { Watchart(model, fake, false, media = media) {} }
+        fun preview(title: String) {
+            ui.waitUntil(3000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(title).assertIsDisplayed()
+        }
+        preview("S1E1")
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        preview("S1E2")
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        preview("S2E1")
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        preview("S1E1")
+        ui.runOnIdle { assertEquals(listOf(1, 2), requests) }
+    }
+
     @Test fun episodeHistory() {
         val model = Library().apply { historyOpen = true }
         val series = film.copy(kind = Kind.Series, seasons = mapOf(1 to 3, 2 to 4))

@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
+import java.io.IOException
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -247,7 +249,7 @@ internal fun HistoryScreen(model: Library, hints: Boolean, media: MediaCatalog?)
 }
 
 @Composable
-internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog?) {
+internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog?, media: MediaCatalog?) {
     val id = film.id
     val item = model.history.items.find { it.film.id == id }
     val episodes = item?.episodes.orEmpty()
@@ -264,6 +266,17 @@ internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog?) {
     val known = episodes.keys.filter { it.season == selected }.map { it.number }
     val count = sizes[selected] ?: 0
     val numbers = remember(selected,count,known) { (1..count).toList() + known.filter { it > count }.sorted() }
+    val seriesId = film.tmdbId
+    val previews = remember(media, seriesId) { mutableStateMapOf<Int, Map<Int, EpisodePreview>>() }
+    LaunchedEffect(media, seriesId, selected) {
+        if (media == null || seriesId == null || selected == null || selected <= 0 || selected in previews) return@LaunchedEffect
+        delay(180) // Skip tabs passed while holding the remote.
+        try {
+            previews[selected] = media.previews(seriesId, selected)
+        } catch (_: IOException) {
+            // Keep the saved episode list playable and retry on the next visit.
+        }
+    }
     if (film.backdrop != null) AsyncImage(film.backdrop, null, Modifier.fillMaxSize(),
         contentScale = ContentScale.Crop, alpha = .25f)
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Night.copy(.15f), Night)))
@@ -273,7 +286,7 @@ internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog?) {
                 fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Action("Назад", Modifier.focusRequester(back), onClick = model::back)
         }
-        film.description?.let {
+        if (seriesId == null || media == null) film.description?.let {
             Text(it, color = Muted, fontWeight = FontWeight.Light, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (selected == null) {
@@ -302,23 +315,57 @@ internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog?) {
             }
         }
         if (error != null) Text(error, color = Mint, fontSize = 15.sp)
-        val done = if (item?.marked == true) numbers.size else episodes.count { it.key.season == selected && it.value.watched }
-        Text(if (count == 0) "Только сохранённые серии" else "Просмотрено $done из ${numbers.size}   ·   OK — смотреть серию",
-            color = Muted, fontSize = 15.sp)
         key(selected, numbers.size) {
             val first = if (initial?.season == selected) numbers.indexOf(initial.number).coerceAtLeast(0) else 0
             val list = rememberLazyListState(initialFirstVisibleItemIndex = first)
-            LazyColumn(state = list, contentPadding = PaddingValues(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                items(numbers.size, key = { numbers[it] }) { i ->
-                    val key = EpisodeId(selected, numbers[i])
-                    val state = episodes[key]
-                    ProgressRow("Серия ${key.number}", "", state?.progress, item?.marked == true || state?.watched == true,
-                        Modifier.focusProperties { if (i == 0) up = tabs }) {
-                            model.withSource(catalog) { model.playEpisode(key) }
+            var focused by remember { mutableIntStateOf(numbers.getOrNull(first) ?: 1) }
+            val done = if (item?.marked == true) numbers.size else episodes.count { it.key.season == selected && it.value.watched }
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (count == 0) "Только сохранённые серии" else "Просмотрено $done из ${numbers.size}   ·   OK — смотреть серию",
+                        color = Muted, fontSize = 15.sp)
+                    LazyColumn(state = list, contentPadding = PaddingValues(vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        items(numbers.size, key = { numbers[it] }) { i ->
+                            val key = EpisodeId(selected, numbers[i])
+                            val state = episodes[key]
+                            ProgressRow("Серия ${key.number}", "", state?.progress, item?.marked == true || state?.watched == true,
+                                Modifier.onFocusChanged { if (it.isFocused) focused = key.number }
+                                    .focusProperties { if (i == 0) up = tabs }) {
+                                model.withSource(catalog) { model.playEpisode(key) }
+                            }
                         }
+                    }
+                }
+                if (seriesId != null && media != null && selected > 0) {
+                    EpisodeCard(focused, previews[selected]?.get(focused), film.backdrop, Modifier.weight(1f))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun EpisodeCard(number: Int, preview: EpisodePreview?, backdrop: String?, modifier: Modifier) {
+    Column(modifier) {
+        var failed by remember(preview?.still) { mutableStateOf(false) }
+        val image = if (failed) backdrop else preview?.still ?: backdrop
+        Box(Modifier.fillMaxWidth().weight(1f).clip(Shape).background(Panel)) {
+            if (image != null) AsyncImage(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                onError = { failed = true })
+            if (preview?.title != null && preview.title != "Серия $number") Text("Серия $number", Modifier.align(Alignment.BottomStart).padding(12.dp)
+                .background(Night.copy(.85f), CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
+                color = White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(preview?.title ?: "Серия $number", Modifier.weight(1f), maxLines = 1,
+                overflow = TextOverflow.Ellipsis, color = White, fontSize = 21.sp, fontWeight = FontWeight.Medium)
+            preview?.minutes?.let { Text("$it мин", color = Muted, fontSize = 15.sp) }
+            preview?.rating?.let { Text(String.format(Locale.US, "★ %.1f", it), color = Mint, fontSize = 15.sp) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(preview?.overview.orEmpty(), minLines = 5, maxLines = 5, lineHeight = 21.sp,
+            overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 16.sp)
     }
 }

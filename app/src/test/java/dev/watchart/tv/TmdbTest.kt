@@ -21,6 +21,21 @@ class TmdbTest {
         assertEquals(updated, tmdbDetails(updated, JSONObject()))
     }
 
+    @Test fun previewsUseEpisodeNumbersAndIgnoreUnrelatedSeasons() {
+        val result = tmdbPreviews(JSONObject("""{"episodes":[
+            {"season_number":2,"episode_number":8,"name":" Финал ","overview":"Описание",
+             "still_path":"/sample.jpg","runtime":23,"vote_average":8.4},
+            {"season_number":1,"episode_number":8,"name":"Другой сезон"},
+            {"season_number":2,"episode_number":0},
+            {"season_number":2,"episode_number":3,"name":"","overview":null,
+             "still_path":"https://other.invalid/image.jpg","runtime":0,"vote_average":0}
+        ]}"""), 2)
+        assertEquals(setOf(3, 8), result.keys)
+        assertEquals(EpisodePreview("Финал", "Описание", "https://image.tmdb.org/t/p/w780/sample.jpg", 23, 8.4), result[8])
+        assertEquals(EpisodePreview(null, null, null, null, null), result[3])
+        assertTrue(tmdbPreviews(JSONObject(), 2).isEmpty())
+    }
+
     @Test fun catalogIdsCannotStartPlayback() {
         assertEquals(7L, movie.tmdbId)
         assertNull(movie.id)

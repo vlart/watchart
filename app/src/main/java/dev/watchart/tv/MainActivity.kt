@@ -183,7 +183,7 @@ fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
                     if (newKey == "" && media == null) model.back()
                     pending = false
                 }
-                card != null && model.seasonsOpen -> EpisodeScreen(card.film, model, catalog.takeIf { hasKey })
+                card != null && model.seasonsOpen -> EpisodeScreen(card.film, model, catalog.takeIf { hasKey }, media)
                 card != null -> AnimatedVisibility(
                     visibleState = remember { androidx.compose.animation.core.MutableTransitionState(false).apply {
                         targetState = true
