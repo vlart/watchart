@@ -36,9 +36,38 @@ class NativePanelTest {
         key(KEYCODE_BACK)
         key(KEYCODE_DPAD_LEFT)
         ui.runOnIdle {
-            org.junit.Assert.assertEquals(listOf("forward", "skip:Intro", "next", "rewind"), sent)
+            org.junit.Assert.assertEquals(listOf("seek:60", "skip:Intro", "next", "seek:-10"), sent)
             org.junit.Assert.assertFalse(p.visible)
             org.junit.Assert.assertFalse(Control.Next in NativePanel(false).buttons)
+        }
+    }
+
+    @Test fun timelineHintAndSeekSteps() {
+        val p = NativePanel(false)
+        val hints = androidx.compose.runtime.mutableStateOf(true)
+        val sent = mutableListOf<String>()
+        p.send = { sent.add(it) }
+        val frame = ui.runOnUiThread { PlayerFrame(ui.activity).apply { window = ui.activity.window } }
+        ui.setContent { PanelView(p, "Перемотка", PlayerOptions(hints = hints.value), frame) {} }
+        fun key(code: Int) = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(code)
+        val hint = ui.onNodeWithText("← −1 мин · +1 мин →")
+        hint.assertDoesNotExist()
+        key(KEYCODE_DPAD_UP)
+        hint.assertIsDisplayed()
+        key(KEYCODE_DPAD_LEFT)
+        ui.runOnIdle { hints.value = false }
+        hint.assertDoesNotExist()
+        key(KEYCODE_DPAD_RIGHT)
+        key(KEYCODE_DPAD_DOWN)
+        key(KEYCODE_DPAD_RIGHT)
+        key(KEYCODE_DPAD_CENTER)
+        key(KEYCODE_DPAD_LEFT)
+        key(KEYCODE_DPAD_LEFT)
+        key(KEYCODE_DPAD_CENTER)
+        key(KEYCODE_BACK)
+        key(KEYCODE_DPAD_RIGHT)
+        ui.runOnIdle {
+            org.junit.Assert.assertEquals(listOf("seek:-60", "seek:60", "seek:10", "seek:-10", "seek:10"), sent)
         }
     }
 
@@ -54,26 +83,69 @@ class NativePanelTest {
         p.focus = Control.Timeline
         ui.setContent { PanelView(p, "Перемотка", PlayerOptions(), frame) {} }
         ui.runOnIdle { arrow(KEYCODE_DPAD_RIGHT, 0) }
-        ui.onNodeWithText("12:32").assertIsDisplayed()
+        ui.onNodeWithText("13:22").assertIsDisplayed()
         ui.runOnIdle {
             for (i in 1..29) arrow(KEYCODE_DPAD_RIGHT, i)
-            progress(752)
+            progress(802)
         }
-        ui.onNodeWithText("17:22").assertIsDisplayed()
-        ui.onNodeWithText("−1:42:38").assertIsDisplayed()
+        ui.onNodeWithText("42:22").assertIsDisplayed()
+        ui.onNodeWithText("−1:17:38").assertIsDisplayed()
         ui.runOnIdle {
             arrow(KEYCODE_DPAD_LEFT, 0)
-            progress(1042)
+            progress(2542)
         }
-        ui.onNodeWithText("17:12").assertIsDisplayed()
-        ui.runOnIdle { progress(1032); progress(1035) }
-        ui.onNodeWithText("17:15").assertIsDisplayed()
+        ui.onNodeWithText("41:22").assertIsDisplayed()
+        ui.runOnIdle { progress(2482); progress(2485) }
+        ui.onNodeWithText("41:25").assertIsDisplayed()
         ui.runOnIdle { progress(7199); arrow(KEYCODE_DPAD_RIGHT, 0) }
         ui.onNodeWithText("2:00:00").assertIsDisplayed()
         ui.runOnIdle { progress(7200); progress(4); arrow(KEYCODE_DPAD_LEFT, 0) }
         ui.onNodeWithText("00:00").assertIsDisplayed()
         ui.mainClock.advanceTimeBy(4100)
         ui.onNodeWithText("00:04").assertIsDisplayed()
+    }
+
+    private fun position() = ui.onAllNodes(SemanticsMatcher("elapsed time") { node ->
+        node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().any {
+            it.text.matches(Regex("[0-9]+:[0-9]{2}(:[0-9]{2})?"))
+        }
+    }).fetchSemanticsNodes().firstOrNull()?.config?.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)
+        ?.firstOrNull()?.text?.split(":")?.fold(0) { total, part -> 60 * total + part.toInt() } ?: 0
+
+    @Test fun liveSeekSteps() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val id = InstrumentationRegistry.getArguments().getString("seekId")?.toLongOrNull()
+        assumeTrue(id != null && id > 0)
+        val url = requireNotNull(Film(id, "Trial", Kind.Movie).watchUrl)
+        ui.setContent {
+            Browser(Page("Проверка перемотки", url, true, player = PoiskKinoPlugin.player, resume = false), {})
+        }
+        fun key(code: Int) = inst.sendKeyDownUpSync(code)
+        fun waitFor(label: String) = ui.waitUntil(35000) {
+            ui.onAllNodesWithContentDescription(label).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        waitFor("Воспроизвести")
+        key(KEYCODE_DPAD_CENTER)
+        waitFor("Пауза")
+        key(KEYCODE_DPAD_CENTER)
+        waitFor("Воспроизвести")
+        key(KEYCODE_DPAD_UP)
+        ui.onNodeWithText("← −1 мин · +1 мин →").assertIsDisplayed()
+        fun checkStep(step: Int, seek: () -> Unit) {
+            val before = position()
+            seek()
+            // Wait past the local preview so we assert the video clock.
+            Thread.sleep(5000)
+            val after = position()
+            inst.sendStatus(0, android.os.Bundle().apply { putString("stream", "$before -> $after s\n") })
+            org.junit.Assert.assertEquals(step.toDouble(), (after - before).toDouble(), 1.0)
+        }
+        checkStep(60) { key(KEYCODE_DPAD_RIGHT) }
+        checkStep(-60) { key(KEYCODE_DPAD_LEFT) }
+        key(KEYCODE_BACK)
+        checkStep(10) { key(KEYCODE_DPAD_RIGHT); key(KEYCODE_DPAD_DOWN) }
+        key(KEYCODE_DPAD_LEFT)
+        checkStep(-10) { key(KEYCODE_DPAD_CENTER) }
     }
 
     @Test fun switchTranslationEpisode3() = switchTranslationWhilePlaying(3)
@@ -93,12 +165,6 @@ class NativePanelTest {
         fun exists(matcher: SemanticsMatcher) = ui.onAllNodes(matcher).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         fun waitFor(matcher: SemanticsMatcher, timeout: Long = 35000) =
             ui.waitUntil(timeout) { exists(matcher) }
-        fun position() = ui.onAllNodes(SemanticsMatcher("elapsed time") { node ->
-            node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().any {
-                it.text.matches(Regex("[0-9]+:[0-9]{2}(:[0-9]{2})?"))
-            }
-        }).fetchSemanticsNodes().firstOrNull()?.config?.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)
-            ?.firstOrNull()?.text?.split(":")?.fold(0) { total, part -> 60 * total + part.toInt() } ?: 0
         val episode = hasText("Сезон 3  ·  Серия $number")
         val newStudio = hasText("NewStudio", ignoreCase = true)
         val tvShows = hasText("✓  TVShows", ignoreCase = true)
@@ -118,7 +184,7 @@ class NativePanelTest {
         }
         check(exists(playing)) { "S03E$number never started\n" + ui.onRoot().printToString() }
         key(KEYCODE_DPAD_UP)
-        repeat(6) { key(KEYCODE_DPAD_RIGHT) }
+        key(KEYCODE_DPAD_RIGHT)
         ui.waitUntil(12000) { position() >= 50 }
         key(KEYCODE_DPAD_DOWN)
         repeat(4) { key(KEYCODE_DPAD_RIGHT) }

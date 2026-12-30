@@ -11,6 +11,7 @@ android {
         applicationId = "dev.watchart.tv"
         minSdk = 23
         resValue("string", "app_label", "Watchart")
+        resValue("bool", "ratings_preview", "false")
         targetSdk = 35
         versionCode = 24
         versionName = "1.14.2"
@@ -20,6 +21,9 @@ android {
         buildTypes.getByName("debug") {
             applicationIdSuffix = ".pluginlab"
             resValue("string", "app_label", "WatchArt Lab")
+            if (providers.gradleProperty("ratingsPreview").orNull == "true") {
+                resValue("bool", "ratings_preview", "true")
+            }
         }
     }
     buildFeatures {
