@@ -40,7 +40,6 @@ fun origin(name: String) = endpoint(name).also {
 
 val appConfig = mapOf(
     "SEARCH_URL" to endpoint("SEARCH_URL", "{query}"),
-    "SEASONS_URL" to endpoint("SEASONS_URL", "{id}"),
     "DETAILS_URL" to endpoint("DETAILS_URL", "{id}"),
     "FILM_URL" to endpoint("FILM_URL", "{id}"),
     "SERIES_URL" to endpoint("SERIES_URL", "{id}"),

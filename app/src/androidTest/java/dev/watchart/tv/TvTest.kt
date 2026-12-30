@@ -133,6 +133,20 @@ class TvTest {
         ui.onNodeWithText("Идеи для поиска").assertIsDisplayed()
     }
 
+    @Test fun pluginSeriesUsesCardSeasonsWithoutTmdb() {
+        val model = Library()
+        val plugin = object : Catalog by fake {
+            override suspend fun details(film: Film) = parseFilm(org.json.JSONObject(
+                """{"id":507,"name":"Север","isSeries":true,"seasonsInfo":[{"number":2,"episodesCount":3}]}"""))
+        }
+        ui.setContent { Watchart(model, plugin, true) {} }
+        ui.runOnIdle { model.select(film.copy(kind = Kind.Series), plugin) }
+        ui.onNodeWithText("Сезоны").performClick()
+        ui.onNodeWithText("Сезон 2").assertIsFocused()
+        ui.onNodeWithText("Серия 3").assertIsDisplayed()
+        ui.onNodeWithText("Серия 4").assertDoesNotExist()
+    }
+
     @Test fun noKeyAndUnknownTitle() {
         val model = Library()
         val invalid = object : Catalog {
@@ -201,7 +215,6 @@ class TvTest {
                 searches++
                 return listOf(series)
             }
-            override suspend fun seasons(film: Film): Map<Int, Int> = error("Unexpected plugin seasons")
         }
         var resolved: Long? = null
         val model = Library(PlaybackSource { selected, _ ->

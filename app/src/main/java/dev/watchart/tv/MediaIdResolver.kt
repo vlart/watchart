@@ -54,14 +54,12 @@ internal class MediaIdResolver(private val app: Context) {
         return file
     }
 
-    companion object {
-        fun read(file: File, kind: String, id: Long, reverse: Boolean = false): Long? =
-            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-                val sql = if (reverse) "SELECT tmdb FROM ids WHERE kind=? AND kp=? LIMIT 2"
-                    else "SELECT kp FROM ids WHERE kind=? AND tmdb=?"
-                db.rawQuery(sql, arrayOf(kind, id.toString())).use {
-                    if (it.count == 1 && it.moveToFirst()) it.getLong(0).takeIf { value -> value > 0 } else null
-                }
+    private fun read(file: File, kind: String, id: Long, reverse: Boolean): Long? =
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            val sql = if (reverse) "SELECT tmdb FROM ids WHERE kind=? AND kp=? LIMIT 2"
+                else "SELECT kp FROM ids WHERE kind=? AND tmdb=?"
+            db.rawQuery(sql, arrayOf(kind, id.toString())).use {
+                if (it.count == 1 && it.moveToFirst()) it.getLong(0).takeIf { value -> value > 0 } else null
             }
-    }
+        }
 }

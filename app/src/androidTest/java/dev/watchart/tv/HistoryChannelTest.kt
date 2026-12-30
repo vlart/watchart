@@ -3,6 +3,7 @@ package dev.watchart.tv
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.media.tv.TvContract.PreviewPrograms as Program
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.tvprovider.media.tv.Channel
@@ -37,7 +38,7 @@ class HistoryChannelTest {
             try {
                 val history = History()
                 history.attach(storage) { HomePreview.syncChannel(app,channel,it) }
-                val movie = Film(101,"Test A", Kind.Movie)
+                val movie = Film(101,"Test A", Kind.Movie, backdrop = "https://example.org/still.jpg")
                 val series = Film(102,"Test B", Kind.Series)
                 val pos = Progress(320.0,1400.0,null,null,"")
                 history.record(movie,pos,true)
@@ -45,6 +46,24 @@ class HistoryChannelTest {
                 assertEquals(listOf("watchart://resume/102" to 2, "watchart://resume/101" to 1),rows())
                 history.record(movie,pos.copy(position=400.0),true)
                 assertEquals(listOf("watchart://resume/101" to 2, "watchart://resume/102" to 1),rows())
+                val fields = arrayOf(Program.COLUMN_CHANNEL_ID, Program.COLUMN_TYPE, Program.COLUMN_TITLE,
+                    Program.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, Program.COLUMN_DURATION_MILLIS,
+                    Program.COLUMN_POSTER_ART_URI, Program.COLUMN_POSTER_ART_ASPECT_RATIO)
+                checkNotNull(cr.query(Program.CONTENT_URI, fields, null, null, null)).use { c ->
+                    val types = mutableSetOf<Int>()
+                    while (c.moveToNext()) {
+                        if (c.getLong(0) != channel) continue
+                        types.add(c.getInt(1))
+                        assertEquals(1_400_000, c.getInt(4))
+                        if (c.getInt(1) == Program.TYPE_MOVIE) {
+                            assertEquals(movie.title, c.getString(2))
+                            assertEquals(400_000, c.getInt(3))
+                            assertEquals(movie.backdrop, c.getString(5))
+                            assertEquals(Program.ASPECT_RATIO_16_9, c.getInt(6))
+                        }
+                    }
+                    assertEquals(setOf(Program.TYPE_MOVIE, Program.TYPE_TV_EPISODE), types)
+                }
                 history.record(movie,pos.copy(ended=true),true)
                 assertEquals("watchart://resume/102", rows().single().first)
                 history.enable(false)
