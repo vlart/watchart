@@ -265,7 +265,7 @@ internal fun EpisodeScreen(film: Film, model: Library, catalog: Catalog?, media:
     val selected = season.takeIf { it in seasons } ?: seasons.firstOrNull()
     val known = episodes.keys.filter { it.season == selected }.map { it.number }
     val count = sizes[selected] ?: 0
-    val numbers = remember(selected,count,known) { (1..count).toList() + known.filter { it > count }.sorted() }
+    val numbers = remember(count, known) { episodeNumbers(count, known) }
     val seriesId = film.tmdbId
     val previews = remember(media, seriesId) { mutableStateMapOf<Int, Map<Int, EpisodePreview>>() }
     LaunchedEffect(media, seriesId, selected) {

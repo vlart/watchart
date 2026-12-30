@@ -43,20 +43,15 @@ internal data class Progress(
 internal data class EpisodeState(val progress: Progress?, val watched: Boolean, val updated: Long = 0)
 internal val Progress.episodeId get() = episode?.let { EpisodeId(season ?: 0, it) }
 
+internal fun episodeNumbers(count: Int, saved: List<Int>) =
+    (1..count).toList() + saved.filter { it > count }.sorted()
+
 internal data class Watched(
     val film: Film, val progress: Progress?, val updated: Long,
     val episodes: Map<EpisodeId, EpisodeState> = emptyMap(),
     val marked: Boolean = false,
     val hiddenFromContinue: Boolean = false
 ) {
-    val seasons get() = (film.seasons.keys + episodes.keys.map { it.season }).sorted()
-
-    fun numbers(season: Int): List<Int> {
-        val known = episodes.keys.filter { it.season == season }.map { it.number }
-        val size = film.seasons[season] ?: return known.sorted()
-        return (1..size).toList() + known.filter { it > size }.sorted()
-    }
-
     val nextEpisode get() = film.kind == Kind.Series && progress?.complete == true && progress.hasNext
     val unfinished get() = !marked && progress != null && (!progress.complete || nextEpisode)
     val showInContinue get() = unfinished && !hiddenFromContinue

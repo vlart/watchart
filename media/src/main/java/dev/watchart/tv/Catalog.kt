@@ -35,7 +35,6 @@ data class Film(
 interface Catalog {
     suspend fun search(query: String): List<Film>
     suspend fun details(film: Film): Film
-    suspend fun seasons(film: Film): Map<Int, Int> = details(film).seasons
 }
 
 class CatalogFailure(val reason: String) : IOException()

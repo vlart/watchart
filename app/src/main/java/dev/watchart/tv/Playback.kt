@@ -193,8 +193,14 @@ internal class Playback(
 
     private var arming = false
 
+    private fun sendControl(message: String) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            controls?.postMessage(message)
+        }
+    }
+
     fun focusPlayer() {
-        controls?.postMessage("focusPlayer")
+        sendControl("focusPlayer")
     }
 
     private fun untouched(current: PlayerFrame) =
@@ -214,7 +220,7 @@ internal class Playback(
             if (it >= 4 && canStart(current)) {
                 startRequested = true
                 try {
-                    controls?.postMessage("checkPaused")
+                    sendControl("checkPaused")
                     delay(750)
                 } finally {
                     startRequested = false
@@ -227,7 +233,7 @@ internal class Playback(
     suspend fun armPanel() {
         if (!enabled || panel == null) return
         arming = true
-        panel.send = { controls?.postMessage("panel:$it") }
+        panel.send = { sendControl("panel:$it") }
         repeat(80) {
             if (panel.active) return
             if (ready) panel.send("arm")
@@ -292,7 +298,7 @@ internal class Playback(
                 if (action != null && now - targetAt < 550 && web.hasWindowFocus() && web.isShown) {
                     web.requestFocus()
                     requested = action
-                    controls?.postMessage(action)
+                    sendControl(action)
                     delay(240)
                 } else delay(90)
             }

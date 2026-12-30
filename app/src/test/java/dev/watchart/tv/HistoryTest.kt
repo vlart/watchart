@@ -190,8 +190,10 @@ class HistoryTest {
         val legacy = Watched(series, progress, 100).json().apply { remove("episodes") }
         val h = History().apply { restore("[$legacy]") }
         val item = h.items.single()
-        assertEquals(listOf(1,2),item.seasons)
-        assertEquals(listOf(1,2,3,4),item.numbers(2))
+        assertEquals(mapOf(1 to 3, 2 to 4), item.film.seasons)
+        assertEquals(listOf(1, 2, 3, 4), episodeNumbers(4, emptyList()))
+        assertEquals(listOf(1, 2, 3, 7), episodeNumbers(2, listOf(7, 1, 3)))
+        assertEquals(listOf(2, 5), episodeNumbers(0, listOf(5, 2)))
         assertEquals(setOf(EpisodeId(1,2)),item.episodes.keys)
         assertEquals(progress,item.episodes[EpisodeId(1,2)]?.progress)
     }

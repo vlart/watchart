@@ -26,6 +26,23 @@ class LibraryTest {
     @Before fun setup() = Dispatchers.setMain(UnconfinedTestDispatcher())
     @After fun tearDown() = Dispatchers.resetMain()
 
+    @Test fun pluginCardCanStartEpisodeWithoutTmdbOrSeasonRequest() {
+        val series = movie.copy(kind = Kind.Series)
+        val plugin = object : Catalog by example {
+            override suspend fun details(film: Film) = parseFilm(JSONObject(
+                """{"id":507,"isSeries":true,"seasonsInfo":[{"number":2,"episodesCount":3}]}"""))
+        }
+        val model = Library()
+        model.select(series, plugin)
+        val card = requireNotNull(model.card)
+        assertNull(card.film.tmdbId)
+        assertEquals(listOf(1, 2, 3), episodeNumbers(card.film.seasons.getValue(2), emptyList()))
+        model.withSource(null) { model.playEpisode(EpisodeId(2, 3)) }
+        val page = requireNotNull(model.page)
+        assertEquals(2, page.targetSeason)
+        assertEquals(3, page.targetEpisode)
+    }
+
     @Test fun imdbRatingIsIndependentOfKinopoisk() {
         val film = parseFilm(JSONObject("""{"rating":{"imdb":8.2,"kp":7.3}}"""))
         assertEquals(8.2, film.imdbRating)

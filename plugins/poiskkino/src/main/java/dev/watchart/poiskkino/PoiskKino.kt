@@ -101,21 +101,6 @@ internal class PoiskKino(private val token: () -> String) : Catalog {
     override suspend fun search(query: String) =
         request(searchUrl(query), ::parseSearch)
 
-    override suspend fun seasons(film: Film): Map<Int, Int> {
-        val id = film.id ?: return emptyMap()
-        val url = BuildConfig.SEASONS_URL.replace("{id}", id.toString())
-        if (URI(url).authority != URI(detailsUrl(id)).authority) return emptyMap()
-        return request(url) { data ->
-            val docs = data.getJSONArray("docs")
-            val clean = org.json.JSONArray()
-            for (i in 0 until docs.length()) {
-                val row = docs.optJSONObject(i) ?: continue
-                if (row.optLong("movieId") == id) clean.put(row)
-            }
-            JSONObject().put("seasonsInfo", clean).seasonSizes()
-        }
-    }
-
     override suspend fun details(film: Film) = request(detailsUrl(film.id
         ?: throw CatalogFailure("Не указан ID карточки"))) { data ->
         val full = parseFilm(data)
