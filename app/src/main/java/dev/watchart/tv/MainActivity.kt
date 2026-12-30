@@ -134,6 +134,18 @@ fun Watchart(model: Library, catalog: Catalog, configured: Boolean,
     media: MediaCatalog? = null, saveTmdb: (String) -> Unit = {},
     initialOptions: PlayerOptions = PlayerOptions(), saveOptions: (PlayerOptions) -> Unit = {}, save: (String) -> Unit) {
     LaunchedEffect(media) { media?.let(model::loadTrending) }
+    val delivery = labDelivery()
+    LaunchedEffect(delivery) {
+        if (delivery != null && delivery.access.connected) {
+            try {
+                RatingsDelivery.locked { delivery.sync(automatic = true) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                android.util.Log.w("WatchArtRatings", "Update deferred")
+            }
+        }
+    }
     var options by remember { mutableStateOf(initialOptions) }
     var hasKey by remember { mutableStateOf(configured) }
     var pending by remember { mutableStateOf(false) }
@@ -289,6 +301,7 @@ private fun Settings(hasKey: Boolean, hasTmdb: Boolean, pending: Boolean, initia
                 if (options.pluginEnabled && hasKey) Action("Удалить ключ") { onSave("", null, options) }
             }
             if (hasTmdb) Action("Удалить ключ TMDB") { onSave(null, "", options) }
+            labDelivery()?.let { GitHubSettings(it) }
             Text("This product uses the TMDB API but is not endorsed or certified by TMDB.",
                 color = Muted, fontSize = 14.sp)
             if (options.pluginEnabled) Text("Данные о фильмах и сериалах предоставлены ${installedPlugin.name}$site.",

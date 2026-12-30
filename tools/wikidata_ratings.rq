@@ -1,0 +1,12 @@
+SELECT DISTINCT ?item ?source ?statement ?score ?date ?precision ?part ?rank ?retrieved WHERE {
+  VALUES ?source { wd:Q37312 wd:Q2389071 }
+  ?statement pq:P447 ?source ; ps:P444 ?score ; wikibase:rank ?rank .
+  FILTER(?rank != wikibase:DeprecatedRank)
+  ?item p:P444 ?statement .
+  OPTIONAL {
+    ?statement pqv:P585 ?timeNode .
+    ?timeNode wikibase:timeValue ?date ; wikibase:timePrecision ?precision .
+  }
+  OPTIONAL { ?statement pq:P518 ?part . }
+  OPTIONAL { ?statement prov:wasDerivedFrom/pr:P813 ?retrieved . }
+}

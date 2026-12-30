@@ -1,0 +1,4 @@
+<resources>
+    <!-- Public client ID only. No client secret is needed for Device Flow. -->
+    <string name="github_client_id" translatable="false">Iv23lifGk5kRTswi8TXn</string>
+</resources>

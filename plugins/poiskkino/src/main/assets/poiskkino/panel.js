@@ -171,9 +171,9 @@ function createPanel(send, text, series) {
         if (!style.isConnected) return;
         const media = player.querySelector('video');
         if (checkpoint) return;
-        if (action === 'forward' || action === 'rewind') {
+        if (/^seek:-?(10|60)$/.test(action)) {
             if (Number.isFinite(media.duration))
-                media.currentTime = Math.max(0, Math.min(media.duration, media.currentTime + (action === 'forward' ? 10 : -10)));
+                media.currentTime = Math.max(0, Math.min(media.duration, media.currentTime + Number(action.slice(5))));
         } else if (action === 'prev' || action === 'next') {
             button(action)?.click();
         } else if (action.startsWith('skip:')) {

@@ -6,8 +6,8 @@ import androidx.compose.runtime.*
 import org.json.JSONObject
 
 internal enum class Control(val label: String, val action: String = "") {
-    Previous("Предыдущая серия", "prev"), Rewind("Назад на 10 секунд", "rewind"),
-    Play("Воспроизвести"), Forward("Вперёд на 10 секунд", "forward"), Next("Следующая серия", "next"),
+    Previous("Предыдущая серия", "prev"), Rewind("Назад на 10 секунд"),
+    Play("Воспроизвести"), Forward("Вперёд на 10 секунд"), Next("Следующая серия", "next"),
     Captions("Субтитры", "language"), Audio("Озвучка", "audio"), Quality("Качество", "quality"),
     Timeline("Перемотка"), Skip("Пропустить")
 }
@@ -70,12 +70,12 @@ internal class NativePanel(private val series: Boolean) {
 
     // Repeat events arrive faster than the web player's progress updates.
     // Keep the preview local so it cannot be recorded as watched progress.
-    private fun seek(direction: Int) {
+    private fun seek(seconds: Int) {
         if (duration > 0) {
-            target = (time + direction * 10.0).coerceIn(0.0, duration)
+            target = (time + seconds).coerceIn(0.0, duration)
             seekRevision++
         }
-        send(if (direction < 0) "rewind" else "forward")
+        send("seek:$seconds")
     }
 
     fun finishPreview() {
@@ -146,15 +146,16 @@ internal class NativePanel(private val series: Boolean) {
                 code == KEYCODE_DPAD_UP -> cursor = (cursor - 1).coerceAtLeast(0)
                 code == KEYCODE_DPAD_DOWN && cursor < menu.lastIndex -> cursor++
             }
-            direction != 0 && (!visible || focus == Control.Timeline) -> seek(direction)
+            direction != 0 && !visible -> seek(direction * 10)
+            direction != 0 && focus == Control.Timeline -> seek(direction * 60)
             !visible -> if (ok) toggle() else {
                 visible = true
                 focus = if (skip != null && code == KEYCODE_DPAD_UP) Control.Skip else Control.Play
             }
             ok -> when (focus) {
                 Control.Play, Control.Timeline -> toggle()
-                Control.Rewind -> seek(-1)
-                Control.Forward -> seek(1)
+                Control.Rewind -> seek(-10)
+                Control.Forward -> seek(10)
                 Control.Skip -> skip?.let { send("skip:${it.name}") }
                 Control.Audio, Control.Quality, Control.Captions -> {
                     pending = focus.action

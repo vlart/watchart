@@ -84,6 +84,10 @@ internal fun PanelView(p: NativePanel, title: String, options: PlayerOptions, fr
                         fontFamily = Manrope, fontWeight = FontWeight.Medium, fontSize = 23.sp, color = White)
                     if (p.episode.isNotEmpty()) Text(p.episode, Modifier.padding(start = 16.dp),
                         color = White.copy(.8f), fontSize = 15.sp, fontFamily = Manrope)
+                    if (options.hints && p.focus == Control.Timeline) {
+                        Text("← −1 мин · +1 мин →", Modifier.padding(start = 12.dp),
+                            color = Mint, fontFamily = Manrope, fontSize = 15.sp)
+                    }
                 }
                 Timeline(p)
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

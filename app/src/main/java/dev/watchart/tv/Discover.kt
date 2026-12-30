@@ -119,6 +119,8 @@ fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, 
                     if (!home) Text("${model.index + 1}  /  ${films.size}", color = Muted, fontSize = 15.sp)
                 }
                 val start = remember(results) { if (ideas) 0 else model.index.coerceIn(films.indices) }
+                val delivery = labDelivery()
+                val ratingsFile = delivery?.activeRatingsFile()
                 val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
                 var restore by remember(results) { mutableStateOf(!home || (media != null && model.recentId == null && model.restoreTrending)) }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -156,7 +158,11 @@ fun Discover(model: Library, catalog: Catalog, hasKey: Boolean, hints: Boolean, 
                                     .then(if (focused) Modifier.border(1.5.dp, White, Shape) else Modifier)) {
                                     if (film == null) Image(painterResource(suggestions[index].second),
                                         null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                    else Poster(film.thumb, film.tmdbRating ?: film.rating, film.id ?: film.tmdbId)
+                                    else if (delivery == null) Poster(film.thumb, film.tmdbRating ?: film.rating, film.id ?: film.tmdbId)
+                                    else {
+                                        Poster(film.thumb, null, film.id ?: film.tmdbId)
+                                        PosterRatings(film, cardRatings(film, model, ratingsFile, poster = true))
+                                    }
                                 }
                                 Spacer(Modifier.height(11.dp))
                                 Text(title, color = White, fontSize = 16.sp,
@@ -305,6 +311,35 @@ private fun Poster(url: String?, rating: Double?, id: Long?) {
 }
 
 @Composable
+private fun BoxScope.PosterRatings(film: Film, ratings: CardRatings) {
+    if (film.tmdbRating == null && ratings.kp == null && ratings.imdb == null) return
+    Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        .background(Brush.verticalGradient(listOf(Color.Transparent, Night.copy(.92f), Night)))
+        .padding(top = 17.dp, bottom = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically) {
+        RatingBadge("TMDB", film.tmdbRating?.let { Score(it) }, R.drawable.rating_tmdb, 42.dp)
+        RatingBadge("Кинопоиск", ratings.kp, R.drawable.rating_kinopoisk, 12.dp)
+        RatingBadge("IMDb", ratings.imdb, R.drawable.rating_imdb, 24.dp)
+    }
+}
+
+private val badgeBackground = Modifier.background(White.copy(.14f), CircleShape)
+
+@Composable
+private fun RatingBadge(source: String, score: Score?, @androidx.annotation.DrawableRes logo: Int, compactWidth: Dp? = null) {
+    if (score == null) return
+    val compact = compactWidth != null
+    Row(if (compact) Modifier else badgeBackground.padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp)) {
+        Image(painterResource(logo), contentDescription = source,
+            modifier = if (compactWidth != null) Modifier.size(compactWidth, 12.dp) else Modifier.height(18.dp),
+            contentScale = ContentScale.Inside)
+        Text(score.label(compact), color = White, fontSize = if (compact) 12.sp else 14.sp, maxLines = 1)
+    }
+}
+
+@Composable
 fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
     hasKey: Boolean = true, catalog: Catalog? = null) {
     val fromTmdb = card.film.tmdbId != null
@@ -343,21 +378,30 @@ fun Details(card: Card, model: Library, resume: Boolean, hints: Boolean,
                 if (film.genres.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         film.genres.take(3).forEach { genre ->
-                            Text(genre, Modifier.background(White.copy(.14f), CircleShape)
+                            Text(genre, badgeBackground
                                 .padding(horizontal = 13.dp, vertical = 5.dp), color = White,
                                 fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
                 Text(film.title, color = White, fontSize = 36.sp, fontWeight = FontWeight.Medium, lineHeight = 43.sp)
+                val delivery = labDelivery()
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(listOfNotNull(film.kind.label, film.year).joinToString("   ·   "), color = White,
                         fontSize = 16.sp, fontWeight = FontWeight.Light)
-                    for ((source, score) in listOf("TMDB" to film.tmdbRating, "КП" to film.rating, "IMDb" to film.imdbRating)) {
-                        if (score == null) continue
-                        Spacer(Modifier.width(6.dp))
-                        Icon(Icons.Default.Star, null, Modifier.size(16.dp), tint = Mint)
-                        Text(String.format(Locale.US, "%s %.1f", source, score), color = White, fontSize = 16.sp)
+                    if (delivery != null) {
+                        val ratings = cardRatings(film, model, delivery.activeRatingsFile())
+                        Spacer(Modifier.width(4.dp))
+                        RatingBadge("TMDB", film.tmdbRating?.let { Score(it) }, R.drawable.rating_tmdb)
+                        RatingBadge("Кинопоиск", ratings.kp, R.drawable.rating_kinopoisk)
+                        RatingBadge("IMDb", ratings.imdb, R.drawable.rating_imdb)
+                    } else {
+                        for ((source, score) in listOf("TMDB" to film.tmdbRating, "КП" to film.rating, "IMDb" to film.imdbRating)) {
+                            if (score == null) continue
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Default.Star, null, Modifier.size(16.dp), tint = Mint)
+                            Text(String.format(Locale.US, "%s %.1f", source, score), color = White, fontSize = 16.sp)
+                        }
                     }
                 }
                 Box(Modifier.weight(1f, fill = false).fillMaxWidth()
